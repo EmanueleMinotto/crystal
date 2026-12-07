@@ -16,6 +16,9 @@ See existing files for examples.
 Before committing your code, run `composer check`: it builds and formats `crystal.php` (`composer build`) and runs the tests against it (`composer test`).
 The continuous integration fails when the committed `crystal.php` differs from the one built from `src`.
 
+The continuous integration runs [PHPStan](https://phpstan.org/) on `crystal.php` (see `phpstan.neon`): run `phpstan analyse` to check it locally.
+Fix the new findings instead of adding them to `ignoreErrors`.
+
 Use .phpt extension to write tests.
 
 The wiki is tested too (`tests/docs`): every PHP code block must have a valid PHP 7.0 syntax (blocks starting with `// PHP 8.0+` are checked from PHP 8), and the code blocks preceded by a line with their path (like `` `index.php`: ``) are extracted and run by the tests of their page.
