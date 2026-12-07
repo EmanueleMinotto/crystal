@@ -1,0 +1,22 @@
+# Static analysis of the built file, run by the continuous integration (and locally with `phpstan analyse`).
+# The known findings are ignored by identifier and count, so a new one of the same kind fails the check.
+parameters:
+    level: 3
+    paths:
+        - crystal.php
+    ignoreErrors:
+        # register_shutdown_function() returns nothing: its result is returned to keep the callbacks of the route methods chainable
+        -
+            identifier: function.void
+            path: crystal.php
+            count: 5
+        # the template closure reads its arguments with func_get_arg() so $template and $data can't be overwritten by the extracted variables
+        -
+            identifier: arguments.count
+            path: crystal.php
+            count: 1
+        # the logger returns the result of the PSR-3 implementation it wraps
+        -
+            identifier: return.void
+            path: crystal.php
+            count: 1

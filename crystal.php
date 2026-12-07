@@ -3723,6 +3723,9 @@ return new class () {
                         'sql' => sprintf('%s = %s', $this->quoteIdentifier($key), $prefixed),
                     ];
                 }
+
+                // not reachable: other types are refused by array_is_list() above
+                throw new InvalidArgumentException(sprintf('Conditions of type "%s" are not supported.', gettype($value)));
             }
         };
 

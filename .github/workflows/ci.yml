@@ -32,6 +32,21 @@ jobs:
                       exit 1
                   fi
 
+    # level 3 of PHPStan on the built file, see phpstan.neon
+    static-analysis:
+        runs-on: ubuntu-latest
+        name: Static analysis
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: shivammathur/setup-php@v2
+              with:
+                  php-version: "8.4"
+                  coverage: none
+                  tools: phpstan:2.4.0
+
+            - run: "phpstan analyse --no-progress"
+
     # every supported PHP version, with the APCu cache driver enabled
     tests:
         runs-on: ubuntu-latest
