@@ -24,14 +24,16 @@ function replace_placeholders($content)
 
     $content = str_replace('### POLYFILLS ###', $raw, $content);
 
-    $php5files = glob(__DIR__.'/php7/*.php');
+    // sorted by name, so the output does not depend on the filesystem
+    $serviceFiles = glob(__DIR__.'/services/*.php');
+    sort($serviceFiles);
     $raw = '';
 
-    foreach ($php5files as $php5file) {
-        $raw .= PHP_EOL . get_php_only($php5file);
+    foreach ($serviceFiles as $serviceFile) {
+        $raw .= PHP_EOL . get_php_only($serviceFile);
     }
 
-    $content = str_replace('### PHP 7 FEATURES PLACEHOLDER ###', $raw, $content);
+    $content = str_replace('### SERVICES ###', $raw, $content);
 
     for ($i = 0; $i < 5; $i++) {
         $content = str_replace("\n\n\n", "\n\n", $content);

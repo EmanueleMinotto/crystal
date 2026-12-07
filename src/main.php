@@ -73,7 +73,7 @@ return new class () {
         // services write on $deps, so it has to be bound to the property
         $deps = &$this->deps;
 
-        ### PHP 7 FEATURES PLACEHOLDER ###
+        ### SERVICES ###
     }
 
     /**
