@@ -3377,20 +3377,25 @@ return new class () {
              */
             public function create(string $table, array $values)
             {
-                $keys = array_keys($values);
+                if (empty($values)) {
+                    throw new InvalidArgumentException('No values to create the row with.');
+                }
+
+                // positional placeholders: the column names (that can come from a request) are only quoted
+                $params = array_values($values);
                 $sql = sprintf(
-                    'INSERT INTO %s (%s) VALUES (:%s)',
+                    'INSERT INTO %s (%s) VALUES (%s)',
                     $this->quoteIdentifier($table),
-                    implode(', ', array_map([$this, 'quoteIdentifier'], $keys)),
-                    implode(', :', $keys)
+                    implode(', ', array_map([$this, 'quoteIdentifier'], array_keys($values))),
+                    implode(', ', array_fill(0, count($params), '?'))
                 );
 
                 if ('pgsql' === static::$driver) {
                     // lastInsertId() fails without a sequence, aborting the current transaction
-                    $rows = $this->query($sql.' RETURNING *', $values);
+                    $rows = $this->query($sql.' RETURNING *', $params);
                     $lastInsertId = $rows[0]['id'] ?? false;
                 } else {
-                    $this->query($sql, $values);
+                    $this->query($sql, $params);
                     $lastInsertId = static::pdo()->lastInsertId();
                 }
 
@@ -3425,15 +3430,21 @@ return new class () {
              */
             public function update(string $table, array $values, $where, $key = 'id')
             {
+                if (empty($values)) {
+                    throw new InvalidArgumentException('No values to update the rows with.');
+                }
+
                 $where = $this->where($where, $key);
-                // placeholders can't be mixed: positional for conditions with "?", named and prefixed
-                // otherwise, so they don't collide with the ones of the conditions
+                // placeholders can't be mixed: positional for conditions with "?", named and numbered
+                // otherwise (column names are never used as placeholders), so they don't collide with the ones of the conditions
                 $positional = !empty($where['params']) && array_is_list($where['params']);
                 $set = [];
                 $params = [];
 
+                $index = 0;
+
                 foreach ($values as $column => $value) {
-                    $placeholder = $positional ? '?' : ':set_'.$column;
+                    $placeholder = $positional ? '?' : ':crystal_set_'.$index++;
                     $set[] = sprintf('%s = %s', $this->quoteIdentifier($column), $placeholder);
 
                     if ($positional) {
@@ -3509,6 +3520,11 @@ return new class () {
              */
             public function transactional(callable $callback)
             {
+                // inside a transaction the callback is part of it: the outer one commits or rolls back
+                if ($this->inTransaction()) {
+                    return $callback();
+                }
+
                 $this->beginTransaction();
 
                 try {
@@ -3518,7 +3534,10 @@ return new class () {
 
                     return $output;
                 } catch (Throwable $exception) {
-                    $this->rollBack();
+                    // the transaction may be already closed (like by the implicit commit of a DDL statement in MySQL)
+                    if ($this->inTransaction()) {
+                        $this->rollBack();
+                    }
 
                     throw $exception;
                 }
