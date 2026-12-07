@@ -24,7 +24,7 @@ function replace_placeholders($content)
 
     $content = str_replace('### POLYFILLS ###', $raw, $content);
 
-    // the order matters: some services use the ones loaded before them
+    // sorted by name, so the output does not depend on the filesystem
     $serviceFiles = glob(__DIR__.'/services/*.php');
     sort($serviceFiles);
     $raw = '';
