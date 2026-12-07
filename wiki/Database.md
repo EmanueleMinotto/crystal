@@ -130,6 +130,8 @@ $mf->post('/api/orders', function ($request, $database) {
 });
 ```
 
+`transactional()` can be nested: inside a transaction the callback is part of it, and the outer one applies or discards all the changes.
+
 The same with the single operations:
 
 ```php
