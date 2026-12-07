@@ -97,6 +97,23 @@ $cache::setDriver('filename', '/path/to/cache/dir');
 
 Each entry is stored as `{key}.cache`. TTL is enforced on read.
 
+Expired files are removed when their key is read. To remove them while writing (so keys that are never read again don't pile up), pass the `gc` option: `1` out of N writes scans the directory, `0` (the default) never does.
+
+```php
+$cache::setDriver('filename', '/path/to/cache/dir', ['gc' => 100]);
+```
+
+### Allowed classes
+
+The filename, database and redis drivers store the values serialized. By default any class can be read back, so someone who can write into the cache (a Redis without a password, a shared database) could forge an object. If you don't cache objects, or only a few, restrict them with the `allowed_classes` option (`true` by default, `false` or a list of class names), it's also passed to the drivers of a `chain`:
+
+```php
+$cache::setDriver('redis', $redis, ['allowed_classes' => false]);
+$cache::setDriver('filename', '/path/to/cache/dir', ['allowed_classes' => [App\Money::class]]);
+```
+
+Other classes are read as `__PHP_Incomplete_Class`.
+
 ### Database
 
 Uses a PDO connection (MySQL, MariaDB, PostgreSQL or SQLite). The table `crystal_cache` is created automatically if it does not exist.

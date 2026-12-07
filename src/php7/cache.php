@@ -50,27 +50,55 @@ $deps['cache'] = new class () {
      * optional and required only to clear a namespace):
      *   setDriver($customObject)
      *
-     * @param  string|object             $driver Driver name or custom driver object
-     * @param  mixed                     $config Driver-specific configuration
-     * @throws \InvalidArgumentException If driver is unknown or custom object is invalid
+     * Options (all optional, they don't change the default behavior):
+     *   allowed_classes — true (default), false or a list of class names that
+     *                     can be read back from the cache by the filename,
+     *                     database and redis drivers. With false (or a list)
+     *                     a forged entry can't build objects of other classes.
+     *   gc              — filename driver only: N removes the expired files on
+     *                     about 1 write out of N, 0 (default) never removes them
+     *                     unless their key is read.
+     *
+     * @param  string|object             $driver  Driver name or custom driver object
+     * @param  mixed                     $config  Driver-specific configuration
+     * @param  array                     $options Options of the drivers
+     * @throws \InvalidArgumentException If driver is unknown, custom object is invalid or options are invalid
      * @throws \RuntimeException         If driver cannot be initialised
      */
-    public static function setDriver($driver, $config = null)
+    public static function setDriver($driver, $config = null, array $options = [])
     {
-        static::$driver = static::createDriver($driver, $config);
+        static::$driver = static::createDriver($driver, $config, $options);
     }
 
     /**
      * Creates a driver instance, used by setDriver and by the chain driver.
      *
-     * @param  string|object             $driver Driver name or custom driver object
-     * @param  mixed                     $config Driver-specific configuration
+     * @param  string|object             $driver  Driver name or custom driver object
+     * @param  mixed                     $config  Driver-specific configuration
+     * @param  array                     $options Options of the drivers, see setDriver
      * @return object
-     * @throws \InvalidArgumentException If driver is unknown or custom object is invalid
+     * @throws \InvalidArgumentException If driver is unknown, custom object is invalid or options are invalid
      * @throws \RuntimeException         If driver cannot be initialised
      */
-    private static function createDriver($driver, $config = null)
+    private static function createDriver($driver, $config = null, array $options = [])
     {
+        $unknown = array_diff(array_keys($options), ['allowed_classes', 'gc']);
+
+        if (!empty($unknown)) {
+            throw new \InvalidArgumentException('Unknown cache options: '.implode(', ', $unknown));
+        }
+
+        $allowedClasses = $options['allowed_classes'] ?? true;
+        $gc = $options['gc'] ?? 0;
+
+        if (!is_bool($allowedClasses) && !is_array($allowedClasses)) {
+            throw new \InvalidArgumentException('The allowed_classes option must be a boolean or a list of class names');
+        }
+
+        if (!is_int($gc) || $gc < 0) {
+            throw new \InvalidArgumentException('The gc option must be a non-negative integer');
+        }
+
         if (is_object($driver)) {
             $required = ['get', 'set', 'delete', 'has', 'clear'];
             $missing = [];
@@ -217,12 +245,18 @@ $deps['cache'] = new class () {
                     );
                 }
 
-                return new class ($config) {
+                return new class ($config, $allowedClasses, $gc) {
                     private $dir;
 
-                    public function __construct($dir)
+                    private $allowedClasses;
+
+                    private $gc;
+
+                    public function __construct($dir, $allowedClasses, $gc)
                     {
                         $this->dir = rtrim($dir, DIRECTORY_SEPARATOR);
+                        $this->allowedClasses = $allowedClasses;
+                        $this->gc = $gc;
                     }
 
                     public function get($key, $default = null)
@@ -256,6 +290,10 @@ $deps['cache'] = new class () {
                             return false;
                         }
 
+                        if ($this->gc > 0 && 1 === mt_rand(1, $this->gc)) {
+                            $this->collect();
+                        }
+
                         return true;
                     }
 
@@ -268,7 +306,7 @@ $deps['cache'] = new class () {
 
                     public function clear()
                     {
-                        foreach (glob($this->dir.DIRECTORY_SEPARATOR.'*.cache') as $file) {
+                        foreach (glob($this->dir.DIRECTORY_SEPARATOR.'*.cache') ?: [] as $file) {
                             unlink($file);
                         }
 
@@ -282,7 +320,7 @@ $deps['cache'] = new class () {
 
                     public function clearPrefix($prefix)
                     {
-                        foreach (glob($this->dir.DIRECTORY_SEPARATOR.rawurlencode($prefix).'*.cache') as $file) {
+                        foreach (glob($this->dir.DIRECTORY_SEPARATOR.rawurlencode($prefix).'*.cache') ?: [] as $file) {
                             unlink($file);
                         }
 
@@ -296,11 +334,29 @@ $deps['cache'] = new class () {
                      */
                     private function read($key)
                     {
-                        $file = $this->path($key);
+                        return $this->load($this->path($key));
+                    }
 
+                    /**
+                     * Remove the expired files, reading each of them removes it when expired.
+                     */
+                    private function collect()
+                    {
+                        foreach (glob($this->dir.DIRECTORY_SEPARATOR.'*.cache') ?: [] as $file) {
+                            $this->load($file);
+                        }
+                    }
+
+                    /**
+                     * Stored value and expiration of a file, null when missing, expired or unreadable.
+                     *
+                     * @return array|null
+                     */
+                    private function load($file)
+                    {
                         // the file can be removed by a concurrent request
                         $raw = file_exists($file) ? @file_get_contents($file) : false;
-                        $data = false === $raw ? false : @unserialize($raw);
+                        $data = false === $raw ? false : @unserialize($raw, ['allowed_classes' => $this->allowedClasses]);
 
                         if (!is_array($data) || !array_key_exists('expires', $data)) {
                             return null;
@@ -329,12 +385,14 @@ $deps['cache'] = new class () {
                     );
                 }
 
-                return new class ($config) {
+                return new class ($config, $allowedClasses) {
                     private $pdo;
                     private $driver;
+                    private $allowedClasses;
 
-                    public function __construct(\PDO $pdo)
+                    public function __construct(\PDO $pdo, $allowedClasses)
                     {
+                        $this->allowedClasses = $allowedClasses;
                         $this->pdo = $pdo;
                         $this->pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
                         $this->driver = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
@@ -366,7 +424,7 @@ $deps['cache'] = new class () {
                             return $default;
                         }
 
-                        return unserialize($this->decode($row['cache_value']));
+                        return unserialize($this->decode($row['cache_value']), ['allowed_classes' => $this->allowedClasses]);
                     }
 
                     public function set($key, $value, $ttl = null)
@@ -589,12 +647,15 @@ $deps['cache'] = new class () {
                     );
                 }
 
-                return new class ($config) {
+                return new class ($config, $allowedClasses) {
                     private $redis;
 
-                    public function __construct(\Redis $redis)
+                    private $allowedClasses;
+
+                    public function __construct(\Redis $redis, $allowedClasses)
                     {
                         $this->redis = $redis;
+                        $this->allowedClasses = $allowedClasses;
                     }
 
                     public function get($key, $default = null)
@@ -602,7 +663,7 @@ $deps['cache'] = new class () {
                         $value = $this->redis->get($key);
 
                         // values are always serialized strings, false means not found
-                        return $value === false ? $default : unserialize($value);
+                        return $value === false ? $default : unserialize($value, ['allowed_classes' => $this->allowedClasses]);
                     }
 
                     public function set($key, $value, $ttl = null)
@@ -661,8 +722,8 @@ $deps['cache'] = new class () {
                 // each driver is a name, an object or a [name, config] pair
                 foreach ($config as $item) {
                     $drivers[] = is_array($item)
-                        ? static::createDriver($item[0] ?? null, $item[1] ?? null)
-                        : static::createDriver($item);
+                        ? static::createDriver($item[0] ?? null, $item[1] ?? null, $options)
+                        : static::createDriver($item, null, $options);
                 }
 
                 return new class ($drivers) {
