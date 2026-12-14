@@ -5,6 +5,7 @@
  *
  * @see https://www.php.net/manual/en/function.array-all.php
  */
+// @codeCoverageIgnoreStart
 if (!function_exists('array_all')) {
     /**
      * Checks if all the elements of the array satisfy the callback.
@@ -24,3 +25,4 @@ if (!function_exists('array_all')) {
         return true;
     }
 }
+// @codeCoverageIgnoreEnd

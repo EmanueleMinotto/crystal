@@ -5,6 +5,7 @@
  *
  * @see https://www.php.net/manual/en/function.str-starts-with.php
  */
+// @codeCoverageIgnoreStart
 if (!function_exists('str_starts_with')) {
     /**
      * Checks if a string starts with a given substring.
@@ -18,3 +19,4 @@ if (!function_exists('str_starts_with')) {
         return '' === $needle || 0 === strncmp($haystack, $needle, strlen($needle));
     }
 }
+// @codeCoverageIgnoreEnd

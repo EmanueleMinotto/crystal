@@ -5,6 +5,7 @@
  *
  * @see https://www.php.net/manual/en/function.array-find.php
  */
+// @codeCoverageIgnoreStart
 if (!function_exists('array_find')) {
     /**
      * Returns the first element of the array that satisfies the callback.
@@ -24,3 +25,4 @@ if (!function_exists('array_find')) {
         return null;
     }
 }
+// @codeCoverageIgnoreEnd

@@ -5,6 +5,7 @@
  *
  * @see https://www.php.net/manual/en/function.array-any.php
  */
+// @codeCoverageIgnoreStart
 if (!function_exists('array_any')) {
     /**
      * Checks if at least one element of the array satisfies the callback.
@@ -24,3 +25,4 @@ if (!function_exists('array_any')) {
         return false;
     }
 }
+// @codeCoverageIgnoreEnd

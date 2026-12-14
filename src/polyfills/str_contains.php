@@ -5,6 +5,7 @@
  *
  * @see https://www.php.net/manual/en/function.str-contains.php
  */
+// @codeCoverageIgnoreStart
 if (!function_exists('str_contains')) {
     /**
      * Checks if a string contains a given substring (case-sensitive).
@@ -18,3 +19,4 @@ if (!function_exists('str_contains')) {
         return '' === $needle || false !== strpos($haystack, $needle);
     }
 }
+// @codeCoverageIgnoreEnd

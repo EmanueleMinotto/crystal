@@ -5,6 +5,7 @@
  *
  * @see https://www.php.net/manual/en/function.array-last.php
  */
+// @codeCoverageIgnoreStart
 if (!function_exists('array_last')) {
     /**
      * Returns the last value of the array.
@@ -18,3 +19,4 @@ if (!function_exists('array_last')) {
         return [] === $array ? null : end($array);
     }
 }
+// @codeCoverageIgnoreEnd

@@ -8,6 +8,7 @@
  *
  * @see https://www.php.net/manual/en/function.array-is-list.php
  */
+// @codeCoverageIgnoreStart
 if (!function_exists('array_is_list')) {
     /**
      * Determines if the given array is a list (sequential integer keys starting from 0).
@@ -32,3 +33,4 @@ if (!function_exists('array_is_list')) {
         return true;
     }
 }
+// @codeCoverageIgnoreEnd

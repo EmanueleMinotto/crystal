@@ -67,6 +67,7 @@ spl_autoload_register(function ($class) {
  *
  * @see https://www.php.net/manual/en/function.array-all.php
  */
+// @codeCoverageIgnoreStart
 if (!function_exists('array_all')) {
     /**
      * Checks if all the elements of the array satisfy the callback.
@@ -86,12 +87,14 @@ if (!function_exists('array_all')) {
         return true;
     }
 }
+// @codeCoverageIgnoreEnd
 
 /**
  * Polyfill for array_any() function (PHP < 8.4).
  *
  * @see https://www.php.net/manual/en/function.array-any.php
  */
+// @codeCoverageIgnoreStart
 if (!function_exists('array_any')) {
     /**
      * Checks if at least one element of the array satisfies the callback.
@@ -111,12 +114,14 @@ if (!function_exists('array_any')) {
         return false;
     }
 }
+// @codeCoverageIgnoreEnd
 
 /**
  * Polyfill for array_find() function (PHP < 8.4).
  *
  * @see https://www.php.net/manual/en/function.array-find.php
  */
+// @codeCoverageIgnoreStart
 if (!function_exists('array_find')) {
     /**
      * Returns the first element of the array that satisfies the callback.
@@ -136,6 +141,7 @@ if (!function_exists('array_find')) {
         return null;
     }
 }
+// @codeCoverageIgnoreEnd
 
 /**
  * Polyfill for array_is_list() function (PHP < 8.1).
@@ -145,6 +151,7 @@ if (!function_exists('array_find')) {
  *
  * @see https://www.php.net/manual/en/function.array-is-list.php
  */
+// @codeCoverageIgnoreStart
 if (!function_exists('array_is_list')) {
     /**
      * Determines if the given array is a list (sequential integer keys starting from 0).
@@ -169,12 +176,14 @@ if (!function_exists('array_is_list')) {
         return true;
     }
 }
+// @codeCoverageIgnoreEnd
 
 /**
  * Polyfill for array_last() function (PHP < 8.5).
  *
  * @see https://www.php.net/manual/en/function.array-last.php
  */
+// @codeCoverageIgnoreStart
 if (!function_exists('array_last')) {
     /**
      * Returns the last value of the array.
@@ -188,6 +197,7 @@ if (!function_exists('array_last')) {
         return [] === $array ? null : end($array);
     }
 }
+// @codeCoverageIgnoreEnd
 
 /**
  * Polyfill for is_iterable() function (PHP < 7.1).
@@ -198,6 +208,7 @@ if (!function_exists('array_last')) {
  * @see https://www.php.net/manual/en/function.is-iterable.php
  */
 
+// @codeCoverageIgnoreStart
 if (!function_exists('is_iterable')) {
     /**
      * Checks if the given variable is iterable (array or Traversable).
@@ -210,12 +221,14 @@ if (!function_exists('is_iterable')) {
         return is_array($obj) || (is_object($obj) && ($obj instanceof \Traversable));
     }
 }
+// @codeCoverageIgnoreEnd
 
 /**
  * Polyfill for str_contains() function (PHP < 8.0).
  *
  * @see https://www.php.net/manual/en/function.str-contains.php
  */
+// @codeCoverageIgnoreStart
 if (!function_exists('str_contains')) {
     /**
      * Checks if a string contains a given substring (case-sensitive).
@@ -229,12 +242,14 @@ if (!function_exists('str_contains')) {
         return '' === $needle || false !== strpos($haystack, $needle);
     }
 }
+// @codeCoverageIgnoreEnd
 
 /**
  * Polyfill for str_starts_with() function (PHP < 8.0).
  *
  * @see https://www.php.net/manual/en/function.str-starts-with.php
  */
+// @codeCoverageIgnoreStart
 if (!function_exists('str_starts_with')) {
     /**
      * Checks if a string starts with a given substring.
@@ -248,6 +263,7 @@ if (!function_exists('str_starts_with')) {
         return '' === $needle || 0 === strncmp($haystack, $needle, strlen($needle));
     }
 }
+// @codeCoverageIgnoreEnd
 
 /**
  * A PHP (7.0+) microframework based on anonymous functions and classes.
