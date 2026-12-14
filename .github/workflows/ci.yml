@@ -82,11 +82,11 @@ jobs:
             - run: "composer install"
             - run: "composer test"
 
-    # informational: shows which lines of crystal.php the tests never run (it doesn't fail the build)
+    # the lines of crystal.php run by the tests, sent to Codecov and checked against a minimum
+    # (without the databases and cache servers of the services job, so it's lower than the real one)
     coverage:
         runs-on: ubuntu-latest
         name: Code coverage
-        continue-on-error: true
         steps:
             - uses: actions/checkout@v7
 
@@ -98,7 +98,24 @@ jobs:
                   ini-values: apc.enable_cli=1
 
             - run: "composer install"
-            - run: "vendor/bin/phpunit --configuration .github/phpunit-coverage.xml --coverage-text"
+            - run: "vendor/bin/phpunit --configuration .github/phpunit-coverage.xml --coverage-clover coverage.xml --coverage-text=coverage.txt"
+
+            - uses: codecov/codecov-action@v5
+              with:
+                  token: ${{ secrets.CODECOV_TOKEN }}
+                  files: coverage.xml
+                  fail_ci_if_error: false
+
+            - name: "Check the minimum coverage"
+              env:
+                  MIN_COVERAGE: 55
+              run: |
+                  cat coverage.txt
+                  coverage=$(sed -n 's/.*Lines: *\([0-9]*\)\..*/\1/p' coverage.txt)
+                  if [ -z "$coverage" ] || [ "$coverage" -lt "$MIN_COVERAGE" ]; then
+                      echo "::error::Line coverage is ${coverage:-unknown}%, the minimum is ${MIN_COVERAGE}%."
+                      exit 1
+                  fi
 
     # databases and cache servers, APCu isn't enabled in the CLI to test the fallback
     # (it can't be removed: the redis and memcached extensions depend on it)
