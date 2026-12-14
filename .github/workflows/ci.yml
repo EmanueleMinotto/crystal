@@ -82,6 +82,24 @@ jobs:
             - run: "composer install"
             - run: "composer test"
 
+    # informational: shows which lines of crystal.php the tests never run (it doesn't fail the build)
+    coverage:
+        runs-on: ubuntu-latest
+        name: Code coverage
+        continue-on-error: true
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: shivammathur/setup-php@v2
+              with:
+                  php-version: "8.4"
+                  coverage: xdebug
+                  extensions: apcu
+                  ini-values: apc.enable_cli=1
+
+            - run: "composer install"
+            - run: "vendor/bin/phpunit tests --coverage-filter crystal.php --coverage-text"
+
     # databases and cache servers, APCu isn't enabled in the CLI to test the fallback
     # (it can't be removed: the redis and memcached extensions depend on it)
     services:
