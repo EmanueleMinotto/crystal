@@ -166,15 +166,11 @@ $deps['cors'] = new class ($deps) {
      */
     private function allows(string $origin): bool
     {
-        foreach ($this->options['origins'] as $allowed) {
+        return array_any($this->options['origins'], function ($allowed) use ($origin) {
             $pattern = str_replace('\*', '[a-z0-9-]+(?:\.[a-z0-9-]+)*', preg_quote(rtrim($allowed, '/'), '#'));
 
-            if (preg_match('#^'.$pattern.'$#i', $origin)) {
-                return true;
-            }
-        }
-
-        return false;
+            return 1 === preg_match('#^'.$pattern.'$#i', $origin);
+        });
     }
 
     private function matchesPath(string $path): bool

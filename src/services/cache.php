@@ -810,13 +810,9 @@ $deps['cache'] = new class () {
 
                     public function has($key)
                     {
-                        foreach ($this->drivers as $driver) {
-                            if ($driver->has($key)) {
-                                return true;
-                            }
-                        }
-
-                        return false;
+                        return array_any($this->drivers, function ($driver) use ($key) {
+                            return $driver->has($key);
+                        });
                     }
 
                     public function clearPrefix($prefix)
