@@ -93,7 +93,8 @@ $deps['cli'] = new class ($deps) {
         } elseif (is_object($callback)) {
             $reflector = new ReflectionMethod($callback, '__invoke');
         } else {
-            $reflector = new ReflectionMethod($callback);
+            // "Class::method", the single argument form is deprecated since PHP 8.4
+            $reflector = new ReflectionMethod(...explode('::', $callback, 2));
         }
 
         foreach ($reflector->getParameters() as $position => $parameter) {

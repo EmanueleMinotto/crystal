@@ -23,8 +23,12 @@ $mf(new Command(), 1);
 $mf(array('Command', 'stat'), 2);
 $mf(array(new Command(), 'run'), 3);
 
+// a "Class::method" string is not a service name for $mf(), the service gets it directly
+$mf('cli')->invoke('Command::stat');
+
 ?>
 --EXPECT--
+static Alice
 invokable Alice
 static Alice
 method Alice
