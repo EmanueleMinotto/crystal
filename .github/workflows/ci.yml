@@ -83,7 +83,8 @@ jobs:
             - run: "composer test"
 
     # the lines of crystal.php run by the tests, sent to Codecov and checked against a minimum
-    # (without the databases and cache servers of the services job, so it's lower than the real one)
+    # (without the databases and cache servers of the services job, so it's lower than the real one:
+    # 91.7% when the minimum was set)
     coverage:
         runs-on: ubuntu-latest
         name: Code coverage
@@ -98,6 +99,8 @@ jobs:
                   ini-values: apc.enable_cli=1
 
             - run: "composer install"
+            # count the code run by the shutdown functions too, see the script
+            - run: "php .github/patch-phpunit-coverage.php"
             - run: "vendor/bin/phpunit --configuration .github/phpunit-coverage.xml --coverage-clover coverage.xml --coverage-text=coverage.txt"
 
             - uses: codecov/codecov-action@v5
@@ -108,7 +111,7 @@ jobs:
 
             - name: "Check the minimum coverage"
               env:
-                  MIN_COVERAGE: 55
+                  MIN_COVERAGE: 85
               run: |
                   cat coverage.txt
                   coverage=$(sed -n 's/.*Lines: *\([0-9]*\)\..*/\1/p' coverage.txt)
