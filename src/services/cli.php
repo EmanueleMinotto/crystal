@@ -185,7 +185,7 @@ $deps['cli'] = new class ($deps) {
         $ended = false;
 
         foreach (array_slice($GLOBALS['argv'] ?? [], 1) as $argument) {
-            if ($ended || 0 !== strpos($argument, '--')) {
+            if ($ended || !str_starts_with($argument, '--')) {
                 $arguments[] = $argument;
             } elseif ('--' === $argument) {
                 $ended = true;

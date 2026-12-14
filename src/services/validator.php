@@ -207,7 +207,7 @@ $deps['validator'] = new class () {
                 $key = (string) $key;
                 $concrete = $field.substr($key, strlen($pattern));
 
-                if (0 === strpos($key, $pattern.'.') && !isset($messages[$concrete])) {
+                if (str_starts_with($key, $pattern.'.') && !isset($messages[$concrete])) {
                     $messages[$concrete] = $message;
                 }
             }
@@ -271,7 +271,7 @@ $deps['validator'] = new class () {
     private function expand(string $field, array $data): array
     {
         // a key containing dots is a field too
-        if (array_key_exists($field, $data) || false === strpos($field, '.')) {
+        if (array_key_exists($field, $data) || !str_contains($field, '.')) {
             return [[[$field], $data[$field] ?? null, array_key_exists($field, $data)]];
         }
 

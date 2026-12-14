@@ -27,7 +27,7 @@ spl_autoload_register(function ($class) {
     $tokens = explode(chr(92), $class);
     // Each `_` character in the CLASS NAME is converted to a `DIRECTORY_SEPARATOR`.
     // The `_` character has no special meaning in the namespace.
-    $class_tokens = explode('_', end($tokens));
+    $class_tokens = explode('_', array_last($tokens));
     array_pop($tokens);
 
     array_walk($class_tokens, function (&$class_token) use (&$tokens) {

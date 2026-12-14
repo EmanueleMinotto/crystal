@@ -96,7 +96,7 @@ $deps['router'] = new class ($deps, $this) {
      */
     public function compile(string $regex): string
     {
-        if (false === strpos($regex, '{')) {
+        if (!str_contains($regex, '{')) {
             return $regex;
         }
 
@@ -394,7 +394,7 @@ $deps['router'] = new class ($deps, $this) {
                     throw $fail('unbalanced parentheses');
                 }
 
-                if (isset($regex[$end + 1]) && false !== strpos('?*+{', $regex[$end + 1])) {
+                if (isset($regex[$end + 1]) && str_contains('?*+{', $regex[$end + 1])) {
                     throw $fail('quantifiers aren\'t allowed after named subpatterns');
                 }
 
@@ -410,7 +410,7 @@ $deps['router'] = new class ($deps, $this) {
                 continue;
             }
 
-            if (false !== strpos('.[]()|*+?{}^$', $char)) {
+            if (str_contains('.[]()|*+?{}^$', $char)) {
                 throw $fail(sprintf('"%s" isn\'t allowed outside named subpatterns', $char));
             }
 

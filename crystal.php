@@ -37,7 +37,7 @@ spl_autoload_register(function ($class) {
     $tokens = explode(chr(92), $class);
     // Each `_` character in the CLASS NAME is converted to a `DIRECTORY_SEPARATOR`.
     // The `_` character has no special meaning in the namespace.
-    $class_tokens = explode('_', end($tokens));
+    $class_tokens = explode('_', array_last($tokens));
     array_pop($tokens);
 
     array_walk($class_tokens, function (&$class_token) use (&$tokens) {
@@ -63,6 +63,87 @@ spl_autoload_register(function ($class) {
 });
 
 /**
+ * Polyfill for array_all() function (PHP < 8.4).
+ *
+ * @see https://www.php.net/manual/en/function.array-all.php
+ */
+// @codeCoverageIgnoreStart
+if (!function_exists('array_all')) {
+    /**
+     * Checks if all the elements of the array satisfy the callback.
+     *
+     * @param  array    $array    Array to check
+     * @param  callable $callback Receives the value and the key, returns a truthy value to match
+     * @return bool     False as soon as the callback does not match an element, true otherwise (also for empty arrays)
+     */
+    function array_all(array $array, callable $callback)
+    {
+        foreach ($array as $key => $value) {
+            if (!call_user_func($callback, $value, $key)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}
+// @codeCoverageIgnoreEnd
+
+/**
+ * Polyfill for array_any() function (PHP < 8.4).
+ *
+ * @see https://www.php.net/manual/en/function.array-any.php
+ */
+// @codeCoverageIgnoreStart
+if (!function_exists('array_any')) {
+    /**
+     * Checks if at least one element of the array satisfies the callback.
+     *
+     * @param  array    $array    Array to check
+     * @param  callable $callback Receives the value and the key, returns a truthy value to match
+     * @return bool     True as soon as the callback matches an element, false otherwise
+     */
+    function array_any(array $array, callable $callback)
+    {
+        foreach ($array as $key => $value) {
+            if (call_user_func($callback, $value, $key)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}
+// @codeCoverageIgnoreEnd
+
+/**
+ * Polyfill for array_find() function (PHP < 8.4).
+ *
+ * @see https://www.php.net/manual/en/function.array-find.php
+ */
+// @codeCoverageIgnoreStart
+if (!function_exists('array_find')) {
+    /**
+     * Returns the first element of the array that satisfies the callback.
+     *
+     * @param  array    $array    Array to search in
+     * @param  callable $callback Receives the value and the key, returns a truthy value to match
+     * @return mixed    The first matching value, null if there is none
+     */
+    function array_find(array $array, callable $callback)
+    {
+        foreach ($array as $key => $value) {
+            if (call_user_func($callback, $value, $key)) {
+                return $value;
+            }
+        }
+
+        return null;
+    }
+}
+// @codeCoverageIgnoreEnd
+
+/**
  * Polyfill for array_is_list() function (PHP < 8.1).
  *
  * Checks if an array's keys are consecutive numbers starting from 0.
@@ -70,6 +151,7 @@ spl_autoload_register(function ($class) {
  *
  * @see https://www.php.net/manual/en/function.array-is-list.php
  */
+// @codeCoverageIgnoreStart
 if (!function_exists('array_is_list')) {
     /**
      * Determines if the given array is a list (sequential integer keys starting from 0).
@@ -94,6 +176,28 @@ if (!function_exists('array_is_list')) {
         return true;
     }
 }
+// @codeCoverageIgnoreEnd
+
+/**
+ * Polyfill for array_last() function (PHP < 8.5).
+ *
+ * @see https://www.php.net/manual/en/function.array-last.php
+ */
+// @codeCoverageIgnoreStart
+if (!function_exists('array_last')) {
+    /**
+     * Returns the last value of the array.
+     *
+     * @param  array $array Array to read
+     * @return mixed The last value, null for an empty array
+     */
+    function array_last(array $array)
+    {
+        // $array is a copy: moving its internal pointer has no side effects
+        return [] === $array ? null : end($array);
+    }
+}
+// @codeCoverageIgnoreEnd
 
 /**
  * Polyfill for is_iterable() function (PHP < 7.1).
@@ -104,6 +208,7 @@ if (!function_exists('array_is_list')) {
  * @see https://www.php.net/manual/en/function.is-iterable.php
  */
 
+// @codeCoverageIgnoreStart
 if (!function_exists('is_iterable')) {
     /**
      * Checks if the given variable is iterable (array or Traversable).
@@ -116,6 +221,49 @@ if (!function_exists('is_iterable')) {
         return is_array($obj) || (is_object($obj) && ($obj instanceof \Traversable));
     }
 }
+// @codeCoverageIgnoreEnd
+
+/**
+ * Polyfill for str_contains() function (PHP < 8.0).
+ *
+ * @see https://www.php.net/manual/en/function.str-contains.php
+ */
+// @codeCoverageIgnoreStart
+if (!function_exists('str_contains')) {
+    /**
+     * Checks if a string contains a given substring (case-sensitive).
+     *
+     * @param  string $haystack String to search in
+     * @param  string $needle   Substring to search for
+     * @return bool   True if $needle is in $haystack (always true for an empty $needle)
+     */
+    function str_contains($haystack, $needle)
+    {
+        return '' === $needle || false !== strpos($haystack, $needle);
+    }
+}
+// @codeCoverageIgnoreEnd
+
+/**
+ * Polyfill for str_starts_with() function (PHP < 8.0).
+ *
+ * @see https://www.php.net/manual/en/function.str-starts-with.php
+ */
+// @codeCoverageIgnoreStart
+if (!function_exists('str_starts_with')) {
+    /**
+     * Checks if a string starts with a given substring.
+     *
+     * @param  string $haystack String to search in
+     * @param  string $needle   Substring to search for
+     * @return bool   True if $haystack starts with $needle (always true for an empty $needle)
+     */
+    function str_starts_with($haystack, $needle)
+    {
+        return '' === $needle || 0 === strncmp($haystack, $needle, strlen($needle));
+    }
+}
+// @codeCoverageIgnoreEnd
 
 /**
  * A PHP (7.0+) microframework based on anonymous functions and classes.
@@ -1319,7 +1467,7 @@ return new class () {
                             public function clearPrefix($prefix)
                             {
                                 foreach (array_keys($this->items) as $key) {
-                                    if (strpos($key, $prefix) === 0) {
+                                    if (str_starts_with($key, $prefix)) {
                                         unset($this->items[$key]);
                                     }
                                 }
@@ -1906,13 +2054,9 @@ return new class () {
 
                             public function has($key)
                             {
-                                foreach ($this->drivers as $driver) {
-                                    if ($driver->has($key)) {
-                                        return true;
-                                    }
-                                }
-
-                                return false;
+                                return array_any($this->drivers, function ($driver) use ($key) {
+                                    return $driver->has($key);
+                                });
                             }
 
                             public function clearPrefix($prefix)
@@ -2357,7 +2501,7 @@ return new class () {
                 $ended = false;
 
                 foreach (array_slice($GLOBALS['argv'] ?? [], 1) as $argument) {
-                    if ($ended || 0 !== strpos($argument, '--')) {
+                    if ($ended || !str_starts_with($argument, '--')) {
                         $arguments[] = $argument;
                     } elseif ('--' === $argument) {
                         $ended = true;
@@ -3072,15 +3216,11 @@ return new class () {
              */
             private function allows(string $origin): bool
             {
-                foreach ($this->options['origins'] as $allowed) {
+                return array_any($this->options['origins'], function ($allowed) use ($origin) {
                     $pattern = str_replace('\*', '[a-z0-9-]+(?:\.[a-z0-9-]+)*', preg_quote(rtrim($allowed, '/'), '#'));
 
-                    if (preg_match('#^'.$pattern.'$#i', $origin)) {
-                        return true;
-                    }
-                }
-
-                return false;
+                    return 1 === preg_match('#^'.$pattern.'$#i', $origin);
+                });
             }
 
             private function matchesPath(string $path): bool
@@ -6417,7 +6557,7 @@ return new class () {
                     $strip = function ($tag) {
                         $tag = trim($tag);
 
-                        return 0 === strpos($tag, 'W/') ? substr($tag, 2) : $tag;
+                        return str_starts_with($tag, 'W/') ? substr($tag, 2) : $tag;
                     };
 
                     return in_array($strip($etag), array_map($strip, explode(',', $header)), true);
@@ -6568,7 +6708,7 @@ return new class () {
              */
             public function compile(string $regex): string
             {
-                if (false === strpos($regex, '{')) {
+                if (!str_contains($regex, '{')) {
                     return $regex;
                 }
 
@@ -6866,7 +7006,7 @@ return new class () {
                             throw $fail('unbalanced parentheses');
                         }
 
-                        if (isset($regex[$end + 1]) && false !== strpos('?*+{', $regex[$end + 1])) {
+                        if (isset($regex[$end + 1]) && str_contains('?*+{', $regex[$end + 1])) {
                             throw $fail('quantifiers aren\'t allowed after named subpatterns');
                         }
 
@@ -6882,7 +7022,7 @@ return new class () {
                         continue;
                     }
 
-                    if (false !== strpos('.[]()|*+?{}^$', $char)) {
+                    if (str_contains('.[]()|*+?{}^$', $char)) {
                         throw $fail(sprintf('"%s" isn\'t allowed outside named subpatterns', $char));
                     }
 
@@ -7246,7 +7386,7 @@ return new class () {
                     $load($template, array_diff_key($data, ['this' => null]));
 
                     if (count($this->sectionsStack) > $stackSize) {
-                        throw new LogicException(sprintf('Section "%s" not closed.', end($this->sectionsStack)));
+                        throw new LogicException(sprintf('Section "%s" not closed.', array_last($this->sectionsStack)));
                     }
 
                     $content = ob_get_clean();
@@ -7577,7 +7717,7 @@ return new class () {
                         $key = (string) $key;
                         $concrete = $field.substr($key, strlen($pattern));
 
-                        if (0 === strpos($key, $pattern.'.') && !isset($messages[$concrete])) {
+                        if (str_starts_with($key, $pattern.'.') && !isset($messages[$concrete])) {
                             $messages[$concrete] = $message;
                         }
                     }
@@ -7641,7 +7781,7 @@ return new class () {
             private function expand(string $field, array $data): array
             {
                 // a key containing dots is a field too
-                if (array_key_exists($field, $data) || false === strpos($field, '.')) {
+                if (array_key_exists($field, $data) || !str_contains($field, '.')) {
                     return [[[$field], $data[$field] ?? null, array_key_exists($field, $data)]];
                 }
 

@@ -102,7 +102,7 @@ $deps['template'] = new class () {
             $load($template, array_diff_key($data, ['this' => null]));
 
             if (count($this->sectionsStack) > $stackSize) {
-                throw new LogicException(sprintf('Section "%s" not closed.', end($this->sectionsStack)));
+                throw new LogicException(sprintf('Section "%s" not closed.', array_last($this->sectionsStack)));
             }
 
             $content = ob_get_clean();

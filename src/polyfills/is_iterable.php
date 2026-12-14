@@ -9,6 +9,7 @@
  * @see https://www.php.net/manual/en/function.is-iterable.php
  */
 
+// @codeCoverageIgnoreStart
 if (!function_exists('is_iterable')) {
     /**
      * Checks if the given variable is iterable (array or Traversable).
@@ -21,3 +22,4 @@ if (!function_exists('is_iterable')) {
         return is_array($obj) || (is_object($obj) && ($obj instanceof \Traversable));
     }
 }
+// @codeCoverageIgnoreEnd

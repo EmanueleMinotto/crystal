@@ -223,7 +223,7 @@ $deps['cache'] = new class () {
                     public function clearPrefix($prefix)
                     {
                         foreach (array_keys($this->items) as $key) {
-                            if (strpos($key, $prefix) === 0) {
+                            if (str_starts_with($key, $prefix)) {
                                 unset($this->items[$key]);
                             }
                         }
@@ -810,13 +810,9 @@ $deps['cache'] = new class () {
 
                     public function has($key)
                     {
-                        foreach ($this->drivers as $driver) {
-                            if ($driver->has($key)) {
-                                return true;
-                            }
-                        }
-
-                        return false;
+                        return array_any($this->drivers, function ($driver) use ($key) {
+                            return $driver->has($key);
+                        });
                     }
 
                     public function clearPrefix($prefix)
