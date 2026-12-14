@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- used only by the coverage job: the old PHPUnit versions of the test matrix don't know the <source> element -->
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../vendor/phpunit/phpunit/phpunit.xsd">
+    <testsuites>
+        <testsuite name="crystal">
+            <directory suffix=".phpt">../tests</directory>
+        </testsuite>
+    </testsuites>
+    <source>
+        <include>
+            <file>../crystal.php</file>
+        </include>
+    </source>
+</phpunit>
