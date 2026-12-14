@@ -98,7 +98,7 @@ jobs:
                   ini-values: apc.enable_cli=1
 
             - run: "composer install"
-            - run: "vendor/bin/phpunit tests --coverage-filter crystal.php --coverage-text"
+            - run: "vendor/bin/phpunit --configuration .github/phpunit-coverage.xml --coverage-text"
 
     # databases and cache servers, APCu isn't enabled in the CLI to test the fallback
     # (it can't be removed: the redis and memcached extensions depend on it)
