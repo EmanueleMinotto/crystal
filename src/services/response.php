@@ -296,7 +296,7 @@ $deps['response'] = function () use (&$deps) {
             $strip = function ($tag) {
                 $tag = trim($tag);
 
-                return 0 === strpos($tag, 'W/') ? substr($tag, 2) : $tag;
+                return str_starts_with($tag, 'W/') ? substr($tag, 2) : $tag;
             };
 
             return in_array($strip($etag), array_map($strip, explode(',', $header)), true);

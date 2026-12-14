@@ -223,7 +223,7 @@ $deps['cache'] = new class () {
                     public function clearPrefix($prefix)
                     {
                         foreach (array_keys($this->items) as $key) {
-                            if (strpos($key, $prefix) === 0) {
+                            if (str_starts_with($key, $prefix)) {
                                 unset($this->items[$key]);
                             }
                         }

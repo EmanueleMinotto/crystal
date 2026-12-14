@@ -118,6 +118,44 @@ if (!function_exists('is_iterable')) {
 }
 
 /**
+ * Polyfill for str_contains() function (PHP < 8.0).
+ *
+ * @see https://www.php.net/manual/en/function.str-contains.php
+ */
+if (!function_exists('str_contains')) {
+    /**
+     * Checks if a string contains a given substring (case-sensitive).
+     *
+     * @param  string $haystack String to search in
+     * @param  string $needle   Substring to search for
+     * @return bool   True if $needle is in $haystack (always true for an empty $needle)
+     */
+    function str_contains($haystack, $needle)
+    {
+        return '' === $needle || false !== strpos($haystack, $needle);
+    }
+}
+
+/**
+ * Polyfill for str_starts_with() function (PHP < 8.0).
+ *
+ * @see https://www.php.net/manual/en/function.str-starts-with.php
+ */
+if (!function_exists('str_starts_with')) {
+    /**
+     * Checks if a string starts with a given substring.
+     *
+     * @param  string $haystack String to search in
+     * @param  string $needle   Substring to search for
+     * @return bool   True if $haystack starts with $needle (always true for an empty $needle)
+     */
+    function str_starts_with($haystack, $needle)
+    {
+        return '' === $needle || 0 === strncmp($haystack, $needle, strlen($needle));
+    }
+}
+
+/**
  * A PHP (7.0+) microframework based on anonymous functions and classes.
  */
 return new class () {
@@ -1319,7 +1357,7 @@ return new class () {
                             public function clearPrefix($prefix)
                             {
                                 foreach (array_keys($this->items) as $key) {
-                                    if (strpos($key, $prefix) === 0) {
+                                    if (str_starts_with($key, $prefix)) {
                                         unset($this->items[$key]);
                                     }
                                 }
@@ -2357,7 +2395,7 @@ return new class () {
                 $ended = false;
 
                 foreach (array_slice($GLOBALS['argv'] ?? [], 1) as $argument) {
-                    if ($ended || 0 !== strpos($argument, '--')) {
+                    if ($ended || !str_starts_with($argument, '--')) {
                         $arguments[] = $argument;
                     } elseif ('--' === $argument) {
                         $ended = true;
@@ -6417,7 +6455,7 @@ return new class () {
                     $strip = function ($tag) {
                         $tag = trim($tag);
 
-                        return 0 === strpos($tag, 'W/') ? substr($tag, 2) : $tag;
+                        return str_starts_with($tag, 'W/') ? substr($tag, 2) : $tag;
                     };
 
                     return in_array($strip($etag), array_map($strip, explode(',', $header)), true);
@@ -6568,7 +6606,7 @@ return new class () {
              */
             public function compile(string $regex): string
             {
-                if (false === strpos($regex, '{')) {
+                if (!str_contains($regex, '{')) {
                     return $regex;
                 }
 
@@ -6866,7 +6904,7 @@ return new class () {
                             throw $fail('unbalanced parentheses');
                         }
 
-                        if (isset($regex[$end + 1]) && false !== strpos('?*+{', $regex[$end + 1])) {
+                        if (isset($regex[$end + 1]) && str_contains('?*+{', $regex[$end + 1])) {
                             throw $fail('quantifiers aren\'t allowed after named subpatterns');
                         }
 
@@ -6882,7 +6920,7 @@ return new class () {
                         continue;
                     }
 
-                    if (false !== strpos('.[]()|*+?{}^$', $char)) {
+                    if (str_contains('.[]()|*+?{}^$', $char)) {
                         throw $fail(sprintf('"%s" isn\'t allowed outside named subpatterns', $char));
                     }
 
@@ -7577,7 +7615,7 @@ return new class () {
                         $key = (string) $key;
                         $concrete = $field.substr($key, strlen($pattern));
 
-                        if (0 === strpos($key, $pattern.'.') && !isset($messages[$concrete])) {
+                        if (str_starts_with($key, $pattern.'.') && !isset($messages[$concrete])) {
                             $messages[$concrete] = $message;
                         }
                     }
@@ -7641,7 +7679,7 @@ return new class () {
             private function expand(string $field, array $data): array
             {
                 // a key containing dots is a field too
-                if (array_key_exists($field, $data) || false === strpos($field, '.')) {
+                if (array_key_exists($field, $data) || !str_contains($field, '.')) {
                     return [[[$field], $data[$field] ?? null, array_key_exists($field, $data)]];
                 }
 
