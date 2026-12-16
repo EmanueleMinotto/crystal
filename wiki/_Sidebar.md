@@ -13,6 +13,8 @@
 -   [[Errors]]
 -   [[CORS]]
 -   [[CLI Usage]]
+-   [[Queue]]
+-   [[Scheduler]]
 
 **Services**
 

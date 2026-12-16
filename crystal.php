@@ -3469,6 +3469,18 @@ return new class () {
             }
 
             /**
+             * Name of the PDO driver of the connection, like "mysql" or "sqlite".
+             *
+             * @throws LogicException When no connection was set
+             */
+            public function driver(): string
+            {
+                static::pdo();
+
+                return (string) static::$driver;
+            }
+
+            /**
              * Shared PDO connection, set with `setPdo()`.
              *
              * @throws LogicException When no connection was set
@@ -5849,6 +5861,364 @@ return new class () {
         };
 
         /**
+         * Background jobs stored in the database, processed by a worker.
+         *
+         * Jobs are identified by a name and receive a payload (an array, stored as
+         * JSON), the handlers are registered with `handle()` and a worker, like a
+         * command line script run by cron, processes the jobs with `work()`.
+         * Failed jobs are retried after a delay and kept after the last attempt.
+         * The table (`crystal_jobs` by default) is created on first use.
+         */
+        $deps['queue'] = new class ($deps) {
+            /**
+             * Dynamic set of dependencies, used to retrieve the database service.
+             *
+             * @var array
+             */
+            private $deps;
+
+            /**
+             * Handlers, job name => callable.
+             *
+             * @var callable[]
+             */
+            private $handlers = [];
+
+            /**
+             * Options, see `configure()`.
+             *
+             * @var array
+             */
+            private $options = [
+                'table' => 'crystal_jobs',
+                'tries' => 3,
+                'backoff' => 60,
+                'retry_after' => 300,
+            ];
+
+            /**
+             * Whether the table exists.
+             *
+             * @var bool
+             */
+            private $ready = false;
+
+            /**
+             * @param array $deps Dynamic set of dependencies.
+             */
+            public function __construct(array &$deps = [])
+            {
+                $this->deps = &$deps;
+            }
+
+            /**
+             * Change the options.
+             *
+             * Options:
+             * - table: table of the jobs
+             * - tries: attempts before a job is marked as failed
+             * - backoff: seconds waited before a new attempt, multiplied by the attempts already made
+             * - retry_after: seconds after which a job taken by a worker that never finished it is processed again
+             *
+             * @throws InvalidArgumentException For unknown options
+             */
+            public function configure(array $options)
+            {
+                $unknown = array_diff_key($options, $this->options);
+
+                if (!empty($unknown)) {
+                    throw new InvalidArgumentException(sprintf('Unknown queue options: %s.', implode(', ', array_keys($unknown))));
+                }
+
+                $this->options = $options + $this->options;
+                $this->ready = false;
+            }
+
+            /**
+             * Register the handler of a job, it receives the payload and the job
+             * (id, queue, name and attempts) and can throw an exception to fail.
+             */
+            public function handle(string $job, callable $handler)
+            {
+                $this->handlers[$job] = $handler;
+            }
+
+            /**
+             * Add a job to a queue.
+             *
+             * @param string $job     Name of the job, the one of its handler
+             * @param array  $payload Data of the job, it must be encodable as JSON
+             * @param int    $delay   Seconds to wait before the job can be processed
+             * @param string $queue   Name of the queue
+             *
+             * @throws InvalidArgumentException When the payload can't be encoded
+             *
+             * @return string Id of the job
+             */
+            public function push(string $job, array $payload = [], int $delay = 0, string $queue = 'default'): string
+            {
+                $encoded = json_encode($payload);
+
+                if (false === $encoded) {
+                    throw new InvalidArgumentException('The payload of the job can\'t be encoded as JSON: '.json_last_error_msg().'.');
+                }
+
+                $this->prepare();
+
+                $now = time();
+                $id = sprintf('%010d%06d%s', $now, (int) (fmod(microtime(true), 1) * 1000000), bin2hex(random_bytes(3)));
+
+                $this->service('database')->create($this->options['table'], [
+                    'id' => $id,
+                    'queue_name' => $queue,
+                    'job_name' => $job,
+                    'payload' => $encoded,
+                    'attempts' => 0,
+                    'available_at' => $now + max(0, $delay),
+                    'created_at' => $now,
+                ]);
+
+                return $id;
+            }
+
+            /**
+             * Process the jobs of a queue that are ready, the oldest first.
+             *
+             * @param string $queue   Name of the queue
+             * @param int    $max     Maximum number of jobs, 0 for no limit
+             * @param int    $seconds Seconds after which no new job is taken, 0 for no limit
+             *
+             * @return int Number of jobs taken, including the ones that failed
+             */
+            public function work(string $queue = 'default', int $max = 0, int $seconds = 0): int
+            {
+                $this->prepare();
+
+                $started = time();
+                $count = 0;
+
+                while ((0 === $max || $count < $max) && (0 === $seconds || time() - $started < $seconds)) {
+                    $job = $this->reserve($queue);
+
+                    if (is_null($job)) {
+                        break;
+                    }
+
+                    ++$count;
+                    $this->process($job);
+                }
+
+                return $count;
+            }
+
+            /**
+             * Number of the jobs of a queue that aren't failed.
+             */
+            public function size(string $queue = 'default'): int
+            {
+                $this->prepare();
+
+                $rows = $this->service('database')->query(
+                    sprintf('SELECT COUNT(*) AS total FROM %s WHERE queue_name = ? AND failed_at IS NULL', $this->table()),
+                    [$queue]
+                );
+
+                return (int) $rows[0]['total'];
+            }
+
+            /**
+             * Failed jobs, the oldest first, with their `error`.
+             *
+             * @return array[]
+             */
+            public function failed(): array
+            {
+                $this->prepare();
+
+                return $this->service('database')->query(
+                    sprintf('SELECT * FROM %s WHERE failed_at IS NOT NULL ORDER BY failed_at, id', $this->table())
+                );
+            }
+
+            /**
+             * Put a failed job back in its queue, with no attempts made.
+             *
+             * @return bool Whether the job was failed
+             */
+            public function retry(string $id): bool
+            {
+                $this->prepare();
+
+                $job = $this->service('database')->read($this->options['table'], $id);
+
+                if (is_null($job) || is_null($job['failed_at'])) {
+                    return false;
+                }
+
+                $this->service('database')->query(
+                    sprintf(
+                        'UPDATE %s SET failed_at = NULL, error = NULL, attempts = 0, reserved_at = NULL, reservation = NULL, available_at = ? WHERE id = ?',
+                        $this->table()
+                    ),
+                    [time(), $id]
+                );
+
+                return true;
+            }
+
+            /**
+             * Delete a job, failed or not.
+             */
+            public function forget(string $id)
+            {
+                $this->prepare();
+
+                $this->service('database')->delete($this->options['table'], $id);
+            }
+
+            /**
+             * Take the next job of a queue: only one worker can reserve a job.
+             *
+             * @return array|null
+             */
+            private function reserve(string $queue)
+            {
+                $database = $this->service('database');
+                $now = time();
+                $available = 'failed_at IS NULL AND available_at <= ? AND (reserved_at IS NULL OR reserved_at <= ?)';
+                $params = [$now, $now - $this->options['retry_after']];
+
+                $rows = $database->query(
+                    sprintf('SELECT * FROM %s WHERE queue_name = ? AND %s ORDER BY available_at, id LIMIT 1', $this->table(), $available),
+                    array_merge([$queue], $params)
+                );
+
+                if (empty($rows)) {
+                    return null;
+                }
+
+                $job = $rows[0];
+                $token = bin2hex(random_bytes(8));
+
+                $database->query(
+                    sprintf('UPDATE %s SET reserved_at = ?, reservation = ?, attempts = attempts + 1 WHERE id = ? AND %s', $this->table(), $available),
+                    array_merge([$now, $token, $job['id']], $params)
+                );
+
+                $reserved = $database->read($this->options['table'], $job['id']);
+
+                // another worker took it first
+                return !is_null($reserved) && $reserved['reservation'] === $token ? $reserved : null;
+            }
+
+            /**
+             * Run the handler of a reserved job, then delete, release or fail it.
+             */
+            private function process(array $row)
+            {
+                $database = $this->service('database');
+                $job = [
+                    'id' => $row['id'],
+                    'queue' => $row['queue_name'],
+                    'name' => $row['job_name'],
+                    'attempts' => (int) $row['attempts'],
+                ];
+
+                $missing = !isset($this->handlers[$row['job_name']]);
+
+                try {
+                    if ($missing) {
+                        throw new LogicException(sprintf('The job "%s" has no handler, register it with queue->handle().', $row['job_name']));
+                    }
+
+                    call_user_func($this->handlers[$row['job_name']], (array) json_decode($row['payload'], true), $job);
+                } catch (Throwable $exception) {
+                    $final = $job['attempts'] >= $this->options['tries'] || $missing;
+                    $error = get_class($exception).': '.$exception->getMessage();
+
+                    if ($final) {
+                        $database->query(
+                            sprintf('UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ?', $this->table()),
+                            [time(), $error, $row['id']]
+                        );
+                    } else {
+                        $database->query(
+                            sprintf('UPDATE %s SET available_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ?', $this->table()),
+                            [time() + $this->options['backoff'] * $job['attempts'], $error, $row['id']]
+                        );
+                    }
+
+                    $errors = $this->deps['errors'] ?? null;
+
+                    if (is_object($errors) && method_exists($errors, 'report')) {
+                        $errors->report($exception);
+                    }
+
+                    return;
+                }
+
+                $database->delete($this->options['table'], $row['id']);
+            }
+
+            /**
+             * Quoted name of the table.
+             */
+            private function table(): string
+            {
+                return $this->service('database')->quoteIdentifier($this->options['table']);
+            }
+
+            /**
+             * Create the table when it doesn't exist.
+             */
+            private function prepare()
+            {
+                if ($this->ready) {
+                    return;
+                }
+
+                $database = $this->service('database');
+
+                $database->query(
+                    sprintf(
+                        'CREATE TABLE IF NOT EXISTS %s ('
+                        .'id VARCHAR(40) NOT NULL PRIMARY KEY,'
+                        .'queue_name VARCHAR(64) NOT NULL,'
+                        .'job_name VARCHAR(190) NOT NULL,'
+                        // TEXT is limited to 64KB in MySQL
+                        .'payload %s NOT NULL,'
+                        .'attempts INT NOT NULL DEFAULT 0,'
+                        .'available_at INT NOT NULL,'
+                        .'reserved_at INT DEFAULT NULL,'
+                        .'reservation VARCHAR(32) DEFAULT NULL,'
+                        .'failed_at INT DEFAULT NULL,'
+                        .'error TEXT DEFAULT NULL,'
+                        .'created_at INT NOT NULL'
+                        .')',
+                        $this->table(),
+                        'mysql' === $database->driver() ? 'LONGTEXT' : 'TEXT'
+                    )
+                );
+
+                $this->ready = true;
+            }
+
+            /**
+             * Retrieve a service, it can be replaced at runtime.
+             *
+             * @return object
+             */
+            private function service(string $name)
+            {
+                $service = $this->deps[$name];
+
+                return is_callable($service)
+                    ? call_user_func($service)
+                    : $service;
+            }
+        };
+
+        /**
          * The current HTTP request.
          *
          * Values are read from the superglobals when requested, so changes made
@@ -7072,6 +7442,188 @@ return new class () {
                 }
 
                 return null;
+            }
+        };
+
+        /**
+         * Recurring tasks, run by a command line script that cron starts every minute.
+         *
+         * Tasks are registered with a cron expression of five fields (minute, hour,
+         * day of the month, month, day of the week), each one a `*`, a number, a
+         * range (`1-5`), a list (`1,15`) or a step (`*` + `/10`, `0-30/10`), or one of
+         * the aliases `@hourly`, `@daily`, `@weekly`, `@monthly` and `@yearly`.
+         * Times are in the default timezone of PHP, see `date_default_timezone_set()`.
+         *
+         * @link https://en.wikipedia.org/wiki/Cron#Overview
+         */
+        $deps['scheduler'] = new class ($deps) {
+            /**
+             * Dynamic set of dependencies, used to report the exceptions of the tasks.
+             *
+             * @var array
+             */
+            private $deps;
+
+            /**
+             * Tasks, name => ['callback' => callable, 'expression' => string].
+             *
+             * @var array
+             */
+            private $tasks = [];
+
+            /**
+             * Expressions of the aliases.
+             *
+             * @var string[]
+             */
+            private $aliases = [
+                '@hourly' => '0 * * * *',
+                '@daily' => '0 0 * * *',
+                '@weekly' => '0 0 * * 0',
+                '@monthly' => '0 0 1 * *',
+                '@yearly' => '0 0 1 1 *',
+            ];
+
+            /**
+             * @param array $deps Dynamic set of dependencies.
+             */
+            public function __construct(array &$deps = [])
+            {
+                $this->deps = &$deps;
+            }
+
+            /**
+             * Register a task.
+             *
+             * @param string   $name       Unique name of the task
+             * @param string   $expression Cron expression or alias
+             * @param callable $callback   Function invoked when the task is due
+             *
+             * @throws InvalidArgumentException When the name is already registered or the expression isn't valid
+             */
+            public function add(string $name, string $expression, callable $callback)
+            {
+                if (isset($this->tasks[$name])) {
+                    throw new InvalidArgumentException(sprintf('Task "%s" already registered.', $name));
+                }
+
+                $expression = $this->aliases[$expression] ?? $expression;
+
+                // the expression is checked now, not when the task is due
+                $this->matches($expression, 0);
+
+                $this->tasks[$name] = ['callback' => $callback, 'expression' => $expression];
+            }
+
+            /**
+             * Names of the tasks due in the minute of a time.
+             *
+             * @param int|null $time Timestamp, now by default
+             *
+             * @return string[]
+             */
+            public function due($time = null): array
+            {
+                $time = is_null($time) ? time() : (int) $time;
+
+                return array_keys(array_filter($this->tasks, function ($task) use ($time) {
+                    return $this->matches($task['expression'], $time);
+                }));
+            }
+
+            /**
+             * Run the tasks due in the minute of a time, an exception doesn't stop the other tasks:
+             * it's reported by the errors service, when enabled, and returned.
+             *
+             * @param int|null $time Timestamp, now by default
+             *
+             * @return array Name of every task run => null, or the exception it threw
+             */
+            public function run($time = null): array
+            {
+                $results = [];
+
+                foreach ($this->due($time) as $name) {
+                    try {
+                        call_user_func($this->tasks[$name]['callback']);
+
+                        $results[$name] = null;
+                    } catch (Throwable $exception) {
+                        $results[$name] = $exception;
+                        $errors = $this->deps['errors'] ?? null;
+
+                        if (is_object($errors) && method_exists($errors, 'report')) {
+                            $errors->report($exception);
+                        }
+                    }
+                }
+
+                return $results;
+            }
+
+            /**
+             * Whether a cron expression matches the minute of a time.
+             *
+             * @throws InvalidArgumentException When the expression isn't valid
+             */
+            private function matches(string $expression, int $time): bool
+            {
+                $fields = preg_split('/\s+/', trim($expression));
+
+                if (5 !== count($fields)) {
+                    throw new InvalidArgumentException(sprintf('The cron expression "%s" must have 5 fields.', $expression));
+                }
+
+                list($minute, $hour, $day, $month, $weekday) = array_map('intval', explode(' ', date('i G j n w', $time)));
+
+                $minutes = $this->field($fields[0], 0, 59, $minute);
+                $hours = $this->field($fields[1], 0, 23, $hour);
+                $days = $this->field($fields[2], 1, 31, $day);
+                $months = $this->field($fields[3], 1, 12, $month);
+                // 7 is Sunday too
+                $weekdays = $this->field($fields[4], 0, 7, $weekday) || (0 === $weekday && $this->field($fields[4], 0, 7, 7));
+
+                // when both days fields are restricted, one of them is enough, like cron does
+                $either = '*' !== $fields[2][0] && '*' !== $fields[4][0];
+
+                return $minutes && $hours && $months && ($either ? $days || $weekdays : $days && $weekdays);
+            }
+
+            /**
+             * Whether a value matches a field of a cron expression.
+             *
+             * @throws InvalidArgumentException When the field isn't valid
+             */
+            private function field(string $field, int $min, int $max, int $value): bool
+            {
+                $matched = false;
+
+                foreach (explode(',', $field) as $part) {
+                    if (!preg_match('#^(?:(\*)|(\d+)(?:-(\d+))?)(?:/(\d+))?$#', $part, $match)) {
+                        throw new InvalidArgumentException(sprintf('The cron field "%s" isn\'t valid.', $field));
+                    }
+
+                    $step = (int) ($match[4] ?? 1);
+
+                    if ('*' === $match[1]) {
+                        $from = $min;
+                        $to = $max;
+                    } else {
+                        $from = (int) $match[2];
+                        // "5/10" starts from 5, a single number without a step is just that number
+                        $to = '' !== ($match[3] ?? '') ? (int) $match[3] : (isset($match[4]) ? $max : $from);
+                    }
+
+                    if ($step < 1 || $from < $min || $to > $max || $from > $to) {
+                        throw new InvalidArgumentException(sprintf('The cron field "%s" isn\'t valid.', $field));
+                    }
+
+                    if ($value >= $from && $value <= $to && 0 === ($value - $from) % $step) {
+                        $matched = true;
+                    }
+                }
+
+                return $matched;
             }
         };
 

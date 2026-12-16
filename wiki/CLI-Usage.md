@@ -56,7 +56,7 @@ $mf(function () use ($mf) {
 ```
 
 By default the callbacks of the command line don't receive the services as parameters: use `use ($mf)`, or enable the `cli` service (see below).
-See [[Migrations]] for a migrations command.
+See [[Migrations]] for a migrations command, [[Queue]] for a worker and [[Scheduler]] for the tasks run by cron.
 
 ## Options and services
 

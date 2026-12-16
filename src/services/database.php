@@ -27,6 +27,18 @@ $deps['database'] = new class () {
     }
 
     /**
+     * Name of the PDO driver of the connection, like "mysql" or "sqlite".
+     *
+     * @throws LogicException When no connection was set
+     */
+    public function driver(): string
+    {
+        static::pdo();
+
+        return (string) static::$driver;
+    }
+
+    /**
      * Shared PDO connection, set with `setPdo()`.
      *
      * @throws LogicException When no connection was set
