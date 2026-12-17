@@ -163,6 +163,8 @@ $database->quoteIdentifier('order');       // `order` on MySQL, "order" on Postg
 $database->quoteIdentifier('app.users');   // `app`.`users` on MySQL
 ```
 
+`driver()` returns the name of the PDO driver, like `mysql` or `sqlite`, to write SQL for a specific database.
+
 Custom SQL (conditions, ordering, `query`) isn't changed, so use `quoteIdentifier` there too when needed.
 
 ## Details

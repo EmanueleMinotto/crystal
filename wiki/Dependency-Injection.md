@@ -148,9 +148,11 @@ $report = $mf('container')->make(Report::class); // receives a FileCache
 | `middleware` | middlewares, see [[Middleware]] |
 | `migrations` | database migrations, see [[Migrations]] |
 | `paginator` | pages of database rows, see [[Pagination]] |
+| `queue` | background jobs, see [[Queue]] |
 | `request` | the current request, see [[Request Response]] |
 | `response` | a **new** response each time, see [[Request Response]] |
 | `router` | named routes and groups, see [[Routing]] |
+| `scheduler` | recurring tasks, see [[Scheduler]] |
 | `session` | session values, see [[Session]] |
 | `template` | PHP templates, see [[Template Engine]] |
 | `validator` | validation rules, see [[Validation]] |

@@ -26,7 +26,7 @@ $mf->get('/api/users/{id:[0-9]+}', function (int $id, $database) {
 
 | Area | Pages |
 | --- | --- |
-| Routing and HTTP | [[Routing]] (regular expressions, placeholders, groups, named routes), [[Request Response]] (JSON, `201`/`204` helpers, `ETag`), [[Middleware]], [[Errors]] (error pages, 404, 405, Problem Details), [[CORS]], [[CLI Usage]] |
+| Routing and HTTP | [[Routing]] (regular expressions, placeholders, groups, named routes), [[Request Response]] (JSON, `201`/`204` helpers, `ETag`), [[Middleware]], [[Errors]] (error pages, 404, 405, Problem Details), [[CORS]], [[CLI Usage]], [[Queue]] (background jobs with retries), [[Scheduler]] (cron expressions) |
 | Services | [[Dependency Injection]] (PSR-11-like container with autowiring) and settings, [[Configuration]] (`.env` files), [[Event Listener]], [[Logger]] (PSR-3-like), [[Autoloader]] (PSR-0) |
 | Data | [[Database]] (PDO CRUD helpers, transactions), [[Migrations]], [[Pagination]] (with the `Link` header), [[Validation]] (nested fields too), [[Cache]] (APCu, array, filesystem, database, Memcached, Redis, chains) |
 | Pages and emails | [[Template Engine]] (plain PHP, layouts and sections), [[Mailer]] (`mail()` or SMTP) |
