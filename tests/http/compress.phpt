@@ -27,6 +27,9 @@ $mf(function () use ($mf) {
     };
 
     echo $run('gzip, deflate, br'), "\n";
+    echo $run('x-gzip'), "\n";
+    echo $run('deflate, gzip;level=1;q=0.8'), "\n";
+    echo $run('gzip; q = 0.0'), "\n";
     echo $run('deflate, GZIP;q=0.5'), "\n";
     echo $run('gzip;q=0'), "\n";
     echo $run('deflate'), "\n";
@@ -58,6 +61,14 @@ $mf(function () use ($mf) {
         }), "\n";
     }
 
+    // a response without a type is compressed too, a status below 200 and the 304 aren't
+    echo $run('gzip', function ($response) {
+        return $response->removeHeader('Content-Type');
+    }), "\n";
+    echo $run('gzip', function ($response) {
+        return $response->setStatus(304);
+    }), "\n";
+
     // small bodies and the content length
     $_SERVER['HTTP_ACCEPT_ENCODING'] = 'gzip';
     $response = $compress($mf('request'), function () use ($mf) {
@@ -75,6 +86,9 @@ $mf(function () use ($mf) {
 --EXPECT--
 gzip same vary=Accept-Encoding smaller=true
 gzip same vary=Accept-Encoding smaller=true
+gzip same vary=Accept-Encoding smaller=true
+plain same vary=Accept-Encoding smaller=false
+gzip same vary=Accept-Encoding smaller=true
 plain same vary=Accept-Encoding smaller=false
 plain same vary=Accept-Encoding smaller=false
 plain same vary=Accept-Encoding smaller=false
@@ -87,5 +101,7 @@ application/json: gzip same vary=Accept-Encoding smaller=true
 text/html; charset=utf-8: gzip same vary=Accept-Encoding smaller=true
 application/vnd.api+json: gzip same vary=Accept-Encoding smaller=true
 image/svg+xml: gzip same vary=Accept-Encoding smaller=true
+gzip same vary=Accept-Encoding smaller=true
+plain same vary=Accept-Encoding smaller=false
 NULL
 NULL

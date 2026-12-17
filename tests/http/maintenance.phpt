@@ -33,6 +33,11 @@ $mf(function () use ($mf) {
     $response = $maintenance($mf('request'), $next);
     echo $response->status(), ' ', $response->body(), "\n";
 
+    // without the errors service the response is a plain one
+    $mf('errors', new stdClass());
+    $response = $maintenance($mf('request'), $next);
+    echo $response->status(), ' ', $response->body(), ' ', $response->header('Retry-After'), "\n";
+
     unlink($flag);
     echo $maintenance($mf('request'), $next)->body(), "\n";
 
@@ -48,5 +53,6 @@ Home
 503 120 503 Service Unavailable
 Home
 503 Back soon!
+503 Service Unavailable 120
 Home
 600
