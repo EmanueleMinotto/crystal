@@ -16,6 +16,8 @@ $mf->get('/api/users/{id:[0-9]+}', function (int $id, $database) {
 
 `$mf` defines the routes (`$mf->get()`, `$mf->post()`, ...) and returns the services (`$mf('database')`, `$mf('auth')`, ...), which the callbacks can also receive as parameters.
 
+The [website](https://emanueleminotto.github.io/crystal/) is a short introduction to crystal, this wiki is the complete reference.
+
 ## Where to start
 
 -   [[Getting Started]]: from an empty directory to a small application with a JSON API, a database and an HTML page

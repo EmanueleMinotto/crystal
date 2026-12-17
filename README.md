@@ -55,7 +55,7 @@ $mf->post('/api/posts', function ($request, $response, $database) {
 
 ## Documentation
 
-The [wiki](https://github.com/EmanueleMinotto/crystal/wiki) describes every feature with examples:
+The [website](https://emanueleminotto.github.io/crystal/) is a short introduction. The [wiki](https://github.com/EmanueleMinotto/crystal/wiki) describes every feature with examples:
 
 -   [Getting Started](https://github.com/EmanueleMinotto/crystal/wiki/Getting-Started): a small application from scratch
 -   [Cookbook](https://github.com/EmanueleMinotto/crystal/wiki/Cookbook): a JSON API, a website with login, a contact form and more
