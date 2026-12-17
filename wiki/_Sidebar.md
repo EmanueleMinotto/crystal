@@ -15,6 +15,7 @@
 -   [[CLI Usage]]
 -   [[Queue]]
 -   [[Scheduler]]
+-   [[Upload]]
 
 **Services**
 

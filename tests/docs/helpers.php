@@ -93,7 +93,7 @@ function docs_app(string $page): string
 /**
  * Run a request against the index.php file of a directory.
  *
- * Options: "post" (form values), "body" (raw body), "headers", "cookies"
+ * Options: "post" (form values), "files" (like $_FILES), "body" (raw body), "headers", "cookies"
  * and "session" (the session identifier, the session is shared between requests).
  *
  * @return array ['status' => int, 'body' => string, 'session' => string]

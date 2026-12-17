@@ -155,6 +155,7 @@ $report = $mf('container')->make(Report::class); // receives a FileCache
 | `scheduler` | recurring tasks, see [[Scheduler]] |
 | `session` | session values, see [[Session]] |
 | `template` | PHP templates, see [[Template Engine]] |
+| `upload` | uploaded files, see [[Upload]] |
 | `validator` | validation rules, see [[Validation]] |
 
 Except `response`, they're created once: every call returns the same instance.
