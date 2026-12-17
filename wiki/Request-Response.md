@@ -30,7 +30,7 @@ $mf->post('/users/{id}', function ($request) {
     $request->body();                 // raw body
     $request->header('Accept');       // header names are case insensitive
     $request->cookie('theme');
-    $request->file('avatar');         // as described in $_FILES
+    $request->file('avatar');         // as described in $_FILES, see [[Upload]]
     $request->ip();                   // REMOTE_ADDR, proxies headers aren't trusted
     $request->isSecure();             // HTTPS
     $request->isJson();               // JSON Content-Type

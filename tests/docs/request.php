@@ -19,6 +19,7 @@ $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
 parse_str((string) parse_url($options['uri'], PHP_URL_QUERY), $_GET);
 $_POST = $options['post'] ?? [];
 $_COOKIE = $options['cookies'] ?? [];
+$_FILES = $options['files'] ?? [];
 
 foreach ($options['headers'] ?? [] as $name => $value) {
     $key = strtoupper(str_replace('-', '_', $name));
