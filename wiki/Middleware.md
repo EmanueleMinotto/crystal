@@ -105,6 +105,61 @@ $mf->post('/posts/{id:[0-9]+}', $mf('middleware')->wrap(
 
 See [[Authentication]], [[CSRF]] and [[Rate Limiting]].
 
+## HTTP middlewares
+
+The `http` service has three middlewares for the HTTP side of an application:
+
+`index.php`:
+
+```php
+<?php
+
+$mf = require __DIR__.'/crystal.php';
+
+$mf('errors')->enable();
+
+$http = $mf('http');
+
+$mf->get('/', $mf('middleware')->wrap(function () {
+    echo 'Home';
+}, $http->maintenance(__DIR__.'/maintenance.flag'), $http->compress(), $http->cache(300)));
+```
+
+### `maintenance($flag, $retryAfter = 600, $allow = [])`
+
+Answers `503 Service Unavailable` with a `Retry-After` header while the file `$flag` exists, without invoking the callback.
+Create the file to enter the maintenance mode and delete it to leave it (`touch maintenance.flag`, `rm maintenance.flag`).
+The addresses in `$allow` still see the application, so you can check it before reopening.
+The response is the one of the [[Errors]] service, so a custom renderer (`setRenderer()`) can show your own maintenance page.
+
+### `compress($minSize = 1024, $level = 6)`
+
+Compresses the body with gzip when the client accepts it (`Accept-Encoding`, `gzip;q=0` doesn't).
+It adds `Content-Encoding: gzip` and `Vary: Accept-Encoding`, and leaves alone:
+
+-   the bodies smaller than `$minSize` bytes
+-   the responses already encoded, or without a body (`204`, `304`)
+-   the types that don't compress: only `text/*`, JSON, JavaScript, XML and SVG (and `+json`/`+xml` types) are compressed, images and archives already are
+
+It needs the `zlib` extension: without it nothing is compressed.
+Many webservers compress the responses by themselves (`mod_deflate`, nginx `gzip on`): enable it in one place only.
+
+### `cache($seconds = 0, $public = true, $etag = true)`
+
+Sets `Cache-Control` and the entity tag of the successful `GET` and `HEAD` responses:
+
+```php
+$http->cache(300);          // Cache-Control: public, max-age=300
+$http->cache(60, false);    // Cache-Control: private, max-age=60 (pages of a logged in user)
+$http->cache();             // Cache-Control: public, no-cache: ask the server every time
+```
+
+-   with `$etag` (the default) the hash of the body is the entity tag, so a client that already has the response receives a `304` without body, see `setEtag()` in [[Request Response]]
+-   the other methods and statuses, and the responses where the callback already set a `Cache-Control` header, are left as they are; an entity tag set by the callback (`setEtag()`) is kept
+-   shared caches (proxies, CDNs) can store `public` responses, never use it for pages that depend on the user
+
+The order is the one of the arguments: put `maintenance()` first, so the other middlewares don't run during the maintenance.
+
 ## The response of `$next()`
 
 `$next()` always returns a response: when the callback uses `echo` instead of returning a response, its output becomes the body of a response, so middlewares can change it.
