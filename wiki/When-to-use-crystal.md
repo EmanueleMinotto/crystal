@@ -15,7 +15,7 @@ See [[Comparison]] for how it compares with the other frameworks.
 ## Not a good fit
 
 -   **Large applications and teams**, where conventions, an ORM and a large ecosystem matter more than simplicity: use Laravel or Symfony.
--   **Background jobs, queues and scheduled tasks**: crystal has none of them.
+-   **Heavy background processing**: the [[Queue]] and the [[Scheduler]] are simple (jobs in the database, a worker started by cron), without long-running workers, priorities or monitoring. They need cron or a command line: without them nothing runs in the background.
 -   **PSR-7/PSR-15 based architectures**: use Slim or Mezzio.
 -   **Streaming responses** (large downloads, server-sent events): route output is buffered.
 -   **High traffic APIs** needing persistent workers (Swoole, RoadRunner, FrankenPHP worker mode): crystal is designed for the classic one-process-per-request model.
@@ -28,7 +28,7 @@ These are the ones reported by its documentation and staff in October 2026, chec
 | Limit | Impact on crystal |
 | --- | --- |
 | No SSH, no Composer | none: upload `crystal.php` via FTP or the file manager |
-| No cron jobs, scripts can be started only by browser requests | no scheduled tasks: run maintenance during normal requests |
+| No cron jobs, scripts can be started only by browser requests | the [[Scheduler]] and the [[Queue]] worker need cron: run maintenance during normal requests |
 | `mail()` isn't available, outgoing SMTP only on port 587 with STARTTLS | use the [[Mailer]] with an external SMTP provider and `tls` encryption |
 | A browser check (JavaScript and cookies) blocks non-browser clients | APIs for mobile apps, webhooks, `curl` and bearer tokens don't work; JSON requests from your own pages do |
 | Daily hits and inodes limits | a single file helps with the inodes |
@@ -120,7 +120,7 @@ Details below are the ones reported in October 2026 by the providers or by their
 | --- | --- | --- | --- |
 | [Byet.host](https://byet.host/), ProFreeHost, AeonFree and the other iFastNet free hostings | free | same platform of InfinityFree: no SSH, FTP upload | the same browser check of InfinityFree blocks API clients, so the [InfinityFree](#infinityfree) notes apply; cron and mail policies may differ |
 | [AwardSpace](https://www.awardspace.com/) | free | crystal runs on PHP 7.0 and newer, useful if the server still offers PHP 7 | PHP 8 isn't guaranteed on the free plan, PHP 5 isn't supported by crystal; 1 GB of space and one MySQL database |
-| [Freehostia](https://www.freehostia.com/) (Chocolate plan) | free | `crystal.php` (about 280 KB) fits the 2 MB per-file limit and the 250 MB of space | the MySQL database is limited to 10 MB |
+| [Freehostia](https://www.freehostia.com/) (Chocolate plan) | free | `crystal.php` (about 360 KB) fits the 2 MB per-file limit and the 250 MB of space | the MySQL database is limited to 10 MB |
 | [Altervista](https://www.altervista.org/) | free (Italian) | no Composer needed, the PHP version can be selected in the control panel (up to PHP 8.4 according to the forum) | the PHP core is customized by Altervista and SSH isn't advertised; check `phpinfo()` |
 | Entry-level shared hostings without SSH (like the basic Aruba Linux plans, where SSH is listed only in the advanced ones) | paid | no need to run Composer locally and upload thousands of files from `vendor/` | the PHP version and the extensions depend on the plan |
 | NAS (like Synology Web Station) and Raspberry Pi | self-hosted | one file in the web folder, PHP from the package manager (Synology recommends PHP 8.2 to 8.4) | the PHP extensions have to be enabled in the PHP profile; expose it to the Internet only behind HTTPS |

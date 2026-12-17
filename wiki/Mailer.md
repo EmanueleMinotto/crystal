@@ -141,3 +141,25 @@ $mailer->setDriver(new class () {
 ```
 
 The same structure is returned by `$mailer->compose($message)`, useful to inspect a message without sending it.
+
+## Sending in the background
+
+Sending an email can take seconds: with the [[Queue]] the request answers at once and a worker sends the emails later, retrying the ones that fail.
+
+```php
+$mf('queue')->handle('send-email', function (array $message) use ($mf) {
+    // a job fails when its handler throws: the queue tries again later
+    if (!$mf('mailer')->send($message)) {
+        throw new RuntimeException('The email was not sent');
+    }
+});
+
+$mf('queue')->push('send-email', [
+    'from' => 'noreply@example.com',
+    'to' => 'alice@example.com',
+    'subject' => 'Welcome',
+    'text' => 'Thanks for signing up.',
+]);
+```
+
+The payload is stored as JSON: use paths for the attachments, not their contents.

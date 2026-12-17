@@ -1,6 +1,6 @@
 # Crystal PHP Microframework ![Continuous Integration](https://github.com/EmanueleMinotto/crystal/workflows/Continuous%20Integration/badge.svg)
 
-A PHP (7.0+) microframework in a single file, with **no external dependencies**: routing, JSON responses, database, validation, authentication, templates, cache, mail and more.
+A PHP (7.0+) microframework in a single file, with **no external dependencies**: routing, JSON responses, database, validation, authentication, templates, cache, mail, background jobs, scheduled tasks, file uploads and more.
 
 ## Installation
 
