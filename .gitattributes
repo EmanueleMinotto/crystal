@@ -8,6 +8,7 @@
 /.gitignore                  export-ignore
 /composer.json               export-ignore
 /phpstan.neon                export-ignore
+/site                        export-ignore
 /src                         export-ignore
 /tests                       export-ignore
 /wiki                        export-ignore
