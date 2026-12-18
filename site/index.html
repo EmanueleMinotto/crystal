@@ -52,23 +52,17 @@
 </div>
 <figure class="specimen">
 <figcaption class="label">index.php</figcaption>
-<pre><code><span class="k">&lt;?php</span>
+<pre><code><span class="v">$mf</span> = <span class="k">require</span> <span class="m">__DIR__</span>.<span class="s">'/crystal.php'</span>;
 
-<span class="v">$mf</span> = <span class="k">require</span> <span class="m">__DIR__</span>.<span class="s">'/crystal.php'</span>;
+<span class="v">$mf</span>-&gt;<span class="f">get</span>(<span class="s">'/api/posts/{id:[0-9]+}'</span>, <span class="k">function</span> (<span class="k">int</span> <span class="v">$id</span>, <span class="v">$database</span>) {
+    <span class="k">return</span> <span class="v">$database</span>-&gt;<span class="f">read</span>(<span class="s">'posts'</span>, <span class="v">$id</span>); <span class="c">// arrays become JSON</span>
+});
 
-<span class="v">$mf</span>-&gt;<span class="f">get</span>(<span class="s">'/api/posts/{id:[0-9]+}'</span>,
-    <span class="k">function</span> (<span class="k">int</span> <span class="v">$id</span>, <span class="v">$database</span>) {
-        <span class="c">// arrays become JSON</span>
-        <span class="k">return</span> <span class="v">$database</span>-&gt;<span class="f">read</span>(<span class="s">'posts'</span>, <span class="v">$id</span>);
-    });
+<span class="v">$mf</span>-&gt;<span class="f">post</span>(<span class="s">'/api/posts'</span>, <span class="k">function</span> (<span class="v">$request</span>, <span class="v">$response</span>) {
+    <span class="v">$post</span> = <span class="v">$request</span>-&gt;<span class="f">validate</span>([<span class="s">'title'</span> =&gt; [<span class="s">'required'</span>, <span class="s">'string'</span>]]);
 
-<span class="v">$mf</span>-&gt;<span class="f">post</span>(<span class="s">'/api/posts'</span>,
-    <span class="k">function</span> (<span class="v">$request</span>, <span class="v">$response</span>) {
-        <span class="v">$post</span> = <span class="v">$request</span>-&gt;<span class="f">validate</span>([
-            <span class="s">'title'</span> =&gt; [<span class="s">'required'</span>, <span class="s">'string'</span>],
-        ]);
-        <span class="k">return</span> <span class="v">$response</span>-&gt;<span class="f">created</span>(<span class="v">$post</span>);
-    });</code></pre>
+    <span class="k">return</span> <span class="v">$response</span>-&gt;<span class="f">created</span>(<span class="v">$post</span>);
+});</code></pre>
 </figure>
 </div>
 

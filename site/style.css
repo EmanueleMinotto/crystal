@@ -206,11 +206,11 @@ code {
     grid-column: 5 / span 8;
     min-width: 0;
     margin: 0;
-    padding: 28px 32px;
+    padding: 28px 28px;
     background: var(--card);
     border: 1px solid var(--ink);
     box-shadow: 10px 10px 0 var(--ink);
-    font: 14px/1.8 var(--mono);
+    font: 15px/1.8 var(--mono);
 }
 
 .specimen figcaption {
