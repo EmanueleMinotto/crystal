@@ -135,6 +135,7 @@ $report = $mf('container')->make(Report::class); // receives a FileCache
 | `auth` | users, login, gates and API tokens, see [[Authentication]] |
 | `cache` | cache with many drivers, see [[Cache]] |
 | `cli` | options and services of the command line scripts, see [[CLI Usage]] |
+| `client` | HTTP requests to other servers, see [[Client]] |
 | `config` | configuration and `.env` files, see [[Configuration]] |
 | `container` | the container described above |
 | `cors` | CORS headers, see [[CORS]] |
@@ -157,7 +158,6 @@ $report = $mf('container')->make(Report::class); // receives a FileCache
 | `session` | session values, see [[Session]] |
 | `template` | PHP templates, see [[Template Engine]] |
 | `upload` | uploaded files, see [[Upload]] |
-| `client` | HTTP requests to other servers, see [[Client]] |
 | `validator` | validation rules, see [[Validation]] |
 
 Except `response`, they're created once: every call returns the same instance.
