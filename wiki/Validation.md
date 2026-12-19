@@ -93,6 +93,9 @@ So optional fields don't need other rules.
 | `boolean` | `true`, `false`, `0`, `1`, `'0'`, `'1'`, `'true'`, `'false'` |
 | `email`, `url`, `ip` | validated with [filter_var](https://www.php.net/manual/en/function.filter-var.php) |
 | `date`, `'date' => 'Y-m-d'` | any date accepted by `strtotime`, or a date in the given format |
+| `datetime` | a date and time of [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339) (the profile of ISO 8601 used by JSON APIs): `2026-10-25T14:30:00Z`, `2026-10-25T14:30:00.5+02:00`; the offset is required, the real days of the month are checked |
+| `timezone` | an identifier of the time zones of PHP, like `Europe/Rome` or `UTC` (case sensitive) |
+| `'before' => '2026-12-31'`, `'before_or_equal'`, `'after'`, `'after_or_equal'` | a date before or after a date (any text of `strtotime`, like `'now'` or `'2026-10-25T14:30:00+02:00'`) or another field of the data, like `'after' => 'start_date'`; the instants are compared, so the time zones count. A field that isn't a date or isn't in the data isn't compared, give it its own rules |
 | `uuid`, `'uuid' => 7`, `'uuid' => [4, 7]`, `ulid` | a UUID ([RFC 9562](https://www.rfc-editor.org/rfc/rfc9562)) of any version or of the given ones, a ULID, see [[Identifiers]] |
 | `'min' => 3`, `'max' => 3`, `'between' => [2, 5]` | characters of strings, items of arrays, value of numbers (or of `integer`/`numeric` fields) |
 | `'in' => ['a', 'b']` | one of the values, compared as strings |
@@ -213,3 +216,18 @@ $mf('validator')->validate(['age' => '30', 'price' => '9.90', 'active' => 'false
 ```
 
 Empty values aren't converted. The conversion is disabled by default and it applies to `request->validate()` too.
+
+## Dates and times
+
+The range of a booking, with the dates of the form checked together:
+
+```php
+$request->validate([
+    'start' => ['required', 'date' => 'Y-m-d', 'after_or_equal' => 'today'],
+    'end' => ['required', 'date' => 'Y-m-d', 'after' => 'start'],
+    'timezone' => ['required', 'timezone'],
+    'created_at' => ['datetime'],
+]);
+```
+
+A rule with a parameter that is neither a date nor the name of a field (like `'after' => 'not a date'`) throws an `InvalidArgumentException`, as a mistake in the code and not in the data.
