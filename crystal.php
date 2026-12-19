@@ -11167,6 +11167,12 @@ return new class () {
                 'url' => 'The :field field must be a valid URL.',
                 'ip' => 'The :field field must be a valid IP address.',
                 'date' => 'The :field field must be a valid date.',
+                'datetime' => 'The :field field must be a valid date and time, like 2026-10-25T14:30:00Z.',
+                'timezone' => 'The :field field must be a valid time zone.',
+                'before' => 'The :field field must be a date before :param.',
+                'before_or_equal' => 'The :field field must be a date before or equal to :param.',
+                'after' => 'The :field field must be a date after :param.',
+                'after_or_equal' => 'The :field field must be a date after or equal to :param.',
                 'uuid' => 'The :field field must be a valid UUID.',
                 'ulid' => 'The :field field must be a valid ULID.',
                 'min' => 'The :field field must be at least :param.',
@@ -11514,6 +11520,18 @@ return new class () {
 
                         return false !== $date && $date->format($param) === $value;
 
+                    case 'datetime':
+                        return $this->isDateTime($value);
+
+                    case 'timezone':
+                        return is_string($value) && in_array($value, timezone_identifiers_list(), true);
+
+                    case 'before':
+                    case 'before_or_equal':
+                    case 'after':
+                    case 'after_or_equal':
+                        return $this->compareDates($name, $param, $value, $data);
+
                     case 'uuid':
                         return $this->service('ids')->isUuid($value, $param);
 
@@ -11560,6 +11578,78 @@ return new class () {
                 }
 
                 throw new InvalidArgumentException(sprintf('Rule "%s" not defined.', $name));
+            }
+
+            /**
+             * Whether a value is a date and time of RFC 3339 (the profile of ISO 8601 for the Internet):
+             * `2026-10-25T14:30:00Z`, with optional fractions of second and an offset like `+02:00`.
+             *
+             * @param mixed $value
+             */
+            private function isDateTime($value): bool
+            {
+                if (!is_string($value) || !preg_match('/^([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]+)?(?:[Zz]|[+-]([0-9]{2}):([0-9]{2}))$/D', $value, $match)) {
+                    return false;
+                }
+
+                // 60 seconds are the leap seconds
+                return checkdate((int) $match[2], (int) $match[3], (int) $match[1])
+                    && $match[4] <= 23 && $match[5] <= 59 && $match[6] <= 60
+                    && (!isset($match[7]) || ($match[7] <= 23 && $match[8] <= 59));
+            }
+
+            /**
+             * The `before`, `after` and the rules including the equality.
+             *
+             * @param string $name  Name of the rule
+             * @param mixed  $param A date, or the name of another field with a date
+             * @param mixed  $value Date to check
+             * @param array  $data  Data to validate
+             *
+             * @return bool
+             *
+             * @throws InvalidArgumentException When the parameter isn't a date nor a field
+             */
+            private function compareDates(string $name, $param, $value, array $data): bool
+            {
+                $time = is_string($value) ? strtotime($value) : false;
+
+                if (false === $time) {
+                    return false;
+                }
+
+                if (is_string($param) && array_key_exists($param, $data)) {
+                    // the other field has its own rules: nothing to compare when it isn't a date
+                    $other = is_string($data[$param]) ? strtotime($data[$param]) : false;
+
+                    if (false === $other) {
+                        return true;
+                    }
+                } else {
+                    $other = is_string($param) ? strtotime($param) : false;
+
+                    // the name of a field that isn't in the data: nothing to compare
+                    if (false === $other && is_string($param) && preg_match('/^[A-Za-z_][A-Za-z0-9_.]*$/D', $param)) {
+                        return true;
+                    }
+
+                    if (false === $other) {
+                        throw new InvalidArgumentException(sprintf('The "%s" rule needs a date or the name of a field, "%s" given.', $name, is_scalar($param) ? $param : gettype($param)));
+                    }
+                }
+
+                switch ($name) {
+                    case 'before':
+                        return $time < $other;
+
+                    case 'before_or_equal':
+                        return $time <= $other;
+
+                    case 'after':
+                        return $time > $other;
+                }
+
+                return $time >= $other;
             }
 
             /**
