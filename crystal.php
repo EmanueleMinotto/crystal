@@ -3995,6 +3995,288 @@ return new class () {
                 return $stmt->execute($where['params']);
             }
 
+            /**
+             * Query builder of a table, the methods can be chained:
+             *
+             *     $database->table('users')->where('active', 1)->where('age', '>=', 18)->orderBy('name')->limit(10)->get();
+             *
+             * Values are always query parameters, table and column names are quoted and
+             * must be plain names (letters, numbers, underscores and dots), so they can't
+             * contain SQL.
+             *
+             * - `where($column, $value)`, `where($column, $operator, $value)`: conditions joined by AND.
+             *   Operators are `=`, `!=`, `<>`, `<`, `<=`, `>`, `>=`, `LIKE` and `NOT LIKE`; an array
+             *   is `IN` (`NOT IN` with `!=`), `null` is `IS NULL` (`IS NOT NULL` with `!=`)
+             * - `whereRaw($sql, $params)`: an SQL condition with `?` placeholders
+             * - `select($columns)`, `orderBy($column, $direction)`, `limit($limit)`, `offset($offset)` (needs a limit)
+             * - `get()` (rows), `first()` (a row or null), `value($column)`, `pluck($column)`, `count()`, `exists()`
+             * - `update($values)` and `delete()` return the number of rows, they need a condition
+             *
+             * @return object
+             */
+            public function table(string $table)
+            {
+                $run = function (string $sql, array $params, bool $fetch) {
+                    $stmt = static::pdo()->prepare($sql);
+                    $stmt->execute($params);
+
+                    return $fetch ? $stmt->fetchAll(PDO::FETCH_ASSOC) : $stmt->rowCount();
+                };
+
+                return new class ($this, $table, $run) {
+                    private $database;
+                    private $table;
+                    private $run;
+                    private $columns = ['*'];
+                    private $conditions = [];
+                    private $params = [];
+                    private $orders = [];
+                    private $limit;
+                    private $offset;
+
+                    private static $operators = ['=', '!=', '<>', '<', '<=', '>', '>=', 'LIKE', 'NOT LIKE'];
+
+                    public function __construct($database, string $table, callable $run)
+                    {
+                        $this->database = $database;
+                        $this->table = $table;
+                        $this->quote($table);
+                        $this->run = $run;
+                    }
+
+                    public function select($columns = ['*'])
+                    {
+                        $this->columns = array_map(function ($column) {
+                            return '*' === $column ? '*' : $this->quote($column);
+                        }, (array) $columns);
+
+                        return $this;
+                    }
+
+                    /**
+                     * @param mixed $operator Operator, or the value when there are two arguments
+                     * @param mixed $value
+                     */
+                    public function where(string $column, $operator = null, $value = null)
+                    {
+                        if (2 === func_num_args()) {
+                            $value = $operator;
+                            $operator = '=';
+                        }
+
+                        $operator = strtoupper(trim((string) $operator));
+                        $quoted = $this->quote($column);
+
+                        if (is_null($value) && in_array($operator, ['=', '!=', '<>'], true)) {
+                            $this->conditions[] = $quoted.('=' === $operator ? ' IS NULL' : ' IS NOT NULL');
+
+                            return $this;
+                        }
+
+                        if (is_array($value)) {
+                            if (!in_array($operator, ['=', '!=', '<>'], true)) {
+                                throw new InvalidArgumentException('Only the = and != operators can be used with arrays.');
+                            }
+
+                            // an empty list matches nothing (or everything for NOT IN)
+                            $this->conditions[] = empty($value)
+                                ? ('=' === $operator ? '1 = 0' : '1 = 1')
+                                : $quoted.('=' === $operator ? ' IN ' : ' NOT IN ').'('.implode(', ', array_fill(0, count($value), '?')).')';
+                            $this->params = array_merge($this->params, array_values($value));
+
+                            return $this;
+                        }
+
+                        if (!in_array($operator, self::$operators, true) || !is_scalar($value)) {
+                            throw new InvalidArgumentException('Invalid operator or value for the "'.$column.'" condition.');
+                        }
+
+                        $this->conditions[] = $quoted.' '.$operator.' ?';
+                        $this->params[] = $value;
+
+                        return $this;
+                    }
+
+                    /**
+                     * @param array $params Values of the `?` placeholders
+                     */
+                    public function whereRaw(string $sql, array $params = [])
+                    {
+                        $this->conditions[] = '('.$sql.')';
+                        $this->params = array_merge($this->params, array_values($params));
+
+                        return $this;
+                    }
+
+                    public function orderBy(string $column, string $direction = 'asc')
+                    {
+                        $direction = strtoupper($direction);
+
+                        if (!in_array($direction, ['ASC', 'DESC'], true)) {
+                            throw new InvalidArgumentException('The direction must be asc or desc.');
+                        }
+
+                        $this->orders[] = $this->quote($column).' '.$direction;
+
+                        return $this;
+                    }
+
+                    public function limit(int $limit)
+                    {
+                        $this->limit = max(0, $limit);
+
+                        return $this;
+                    }
+
+                    public function offset(int $offset)
+                    {
+                        $this->offset = max(0, $offset);
+
+                        return $this;
+                    }
+
+                    /**
+                     * Rows, each one an array.
+                     */
+                    public function get(): array
+                    {
+                        return $this->fetch(implode(', ', $this->columns));
+                    }
+
+                    /**
+                     * The first row, null when there are none.
+                     *
+                     * @return array|null
+                     */
+                    public function first()
+                    {
+                        $limit = $this->limit;
+                        $rows = $this->limit(1)->get();
+                        $this->limit = $limit;
+
+                        return $rows[0] ?? null;
+                    }
+
+                    /**
+                     * Value of a column of the first row, null when there are none.
+                     *
+                     * @return mixed
+                     */
+                    public function value(string $column)
+                    {
+                        $row = $this->select($column)->first();
+
+                        return is_null($row) ? null : reset($row);
+                    }
+
+                    /**
+                     * Values of a column.
+                     */
+                    public function pluck(string $column): array
+                    {
+                        // the rows are named after the column, without the table
+                        return array_column($this->select($column)->get(), substr(strrchr('.'.$column, '.'), 1));
+                    }
+
+                    public function count(): int
+                    {
+                        $rows = $this->fetch('COUNT(*) AS aggregate', false);
+
+                        return (int) $rows[0]['aggregate'];
+                    }
+
+                    public function exists(): bool
+                    {
+                        return $this->count() > 0;
+                    }
+
+                    /**
+                     * Update the rows, returning how many.
+                     *
+                     * @throws LogicException Without conditions: it would change every row
+                     */
+                    public function update(array $values): int
+                    {
+                        if (empty($values)) {
+                            throw new InvalidArgumentException('No values to update the rows with.');
+                        }
+
+                        $this->requireConditions();
+
+                        $set = implode(', ', array_map(function ($column) {
+                            return $this->quote($column).' = ?';
+                        }, array_keys($values)));
+
+                        return call_user_func(
+                            $this->run,
+                            'UPDATE '.$this->quote($this->table).' SET '.$set.$this->clause(),
+                            array_merge(array_values($values), $this->params),
+                            false
+                        );
+                    }
+
+                    /**
+                     * Delete the rows, returning how many.
+                     *
+                     * @throws LogicException Without conditions: it would delete every row
+                     */
+                    public function delete(): int
+                    {
+                        $this->requireConditions();
+
+                        return call_user_func(
+                            $this->run,
+                            'DELETE FROM '.$this->quote($this->table).$this->clause(),
+                            $this->params,
+                            false
+                        );
+                    }
+
+                    private function fetch(string $columns, bool $ordered = true): array
+                    {
+                        if (!is_null($this->offset) && is_null($this->limit)) {
+                            throw new LogicException('An offset needs a limit.');
+                        }
+
+                        $sql = 'SELECT '.$columns.' FROM '.$this->quote($this->table).$this->clause();
+
+                        if ($ordered && $this->orders) {
+                            $sql .= ' ORDER BY '.implode(', ', $this->orders);
+                        }
+
+                        if ($ordered && !is_null($this->limit)) {
+                            $sql .= ' LIMIT '.$this->limit.(is_null($this->offset) ? '' : ' OFFSET '.$this->offset);
+                        }
+
+                        return call_user_func($this->run, $sql, $this->params, true);
+                    }
+
+                    private function clause(): string
+                    {
+                        return $this->conditions ? ' WHERE '.implode(' AND ', $this->conditions) : '';
+                    }
+
+                    private function requireConditions()
+                    {
+                        if (empty($this->conditions)) {
+                            throw new LogicException('Updating or deleting without conditions would change every row.');
+                        }
+                    }
+
+                    /**
+                     * A table or column name, quoted: it can't contain SQL.
+                     */
+                    private function quote(string $name): string
+                    {
+                        if (!preg_match('/^[a-zA-Z0-9_]+(\\.[a-zA-Z0-9_]+)*$/', $name)) {
+                            throw new InvalidArgumentException('Invalid name: '.$name);
+                        }
+
+                        return $this->database->quoteIdentifier($name);
+                    }
+                };
+            }
+
             // === TRANSACTIONS ===
             /**
              * @link https://www.php.net/manual/en/pdo.begintransaction.php

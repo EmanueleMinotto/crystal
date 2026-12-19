@@ -94,6 +94,41 @@ The conditions of `select`, `read`, `update` and `delete`:
 Values are always passed as query parameters, so they're safe.
 The SQL conditions of a call can use positional (`?`) or named (`:email`) placeholders, not both: combining them throws an `InvalidArgumentException`.
 
+## Query builder
+
+`table($name)` builds a query with chained methods, an alternative to the arrays of `select()` and to SQL strings:
+
+```php
+$adults = $database->table('users')
+    ->where('active', 1)
+    ->where('age', '>=', 18)
+    ->orderBy('name')
+    ->limit(10)
+    ->offset(20)
+    ->get();
+```
+
+| Method | Description |
+| --- | --- |
+| `where($column, $value)` / `where($column, $operator, $value)` | conditions joined by `AND`, operators are `=`, `!=`, `<>`, `<`, `<=`, `>`, `>=`, `LIKE` and `NOT LIKE` |
+| `whereRaw($sql, $params)` | an SQL condition with `?` placeholders, like `'views > ? AND views < ?'` |
+| `select($columns)` / `orderBy($column, $direction)` / `limit($n)` / `offset($n)` | the offset needs a limit |
+| `get()` / `first()` | the rows, the first row (`null` when there are none) |
+| `value($column)` / `pluck($column)` | a value of the first row, a list of values |
+| `count()` / `exists()` | number of rows, whether there are some |
+| `update($values)` / `delete()` | change or remove the rows, returning how many |
+
+An array is `IN` (`NOT IN` with `!=`), `null` is `IS NULL` (`IS NOT NULL` with `!=`):
+
+```php
+$database->table('posts')->where('status', ['draft', 'review'])->where('deleted_at', null)->count();
+```
+
+-   values are query parameters, table and column names are quoted and must be plain names (letters, numbers, underscores and dots): anything else, like the direction of `orderBy()` or an operator, throws an `InvalidArgumentException`
+-   `update()` and `delete()` need a condition, otherwise a `LogicException` is thrown: use `whereRaw('1 = 1')` to change every row on purpose
+-   conditions are joined by `AND` only, use `whereRaw()` for `OR` and for the conditions between columns
+-   the same limits of `select()` apply (`LIMIT`/`OFFSET` syntax, so not SQL Server)
+
 ## Custom queries
 
 `query($sql, $params)` runs any query and returns the rows, useful for joins and aggregations:
