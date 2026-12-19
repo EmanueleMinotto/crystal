@@ -5150,7 +5150,7 @@ return new class () {
 
         /**
          * Middlewares for the HTTP side of an application: maintenance mode,
-         * gzip compression, HTTP caching and security headers.
+         * gzip compression, HTTP caching, security headers and idempotent requests.
          *
          * They're used like the other middlewares (see the middleware service):
          *
@@ -5406,6 +5406,109 @@ return new class () {
                 }
 
                 return false;
+            }
+
+            /**
+             * Middleware making the requests that create things safe to retry (IETF draft "The Idempotency-Key
+             * HTTP Header Field"): the client sends a unique `Idempotency-Key` and, when a request is repeated
+             * (a timeout, a double click), it receives the stored response instead of the route being invoked again.
+             *
+             * - the same key with a different request (method, path, query or body) is answered with 422
+             * - the same key while the first request is still running is answered with 409
+             * - responses with a 5xx status aren't stored, so the client can retry
+             * - replayed responses have the `Idempotent-Replayed: true` header
+             * - only the status, headers and body are stored: cookies and files aren't
+             *
+             * The responses are stored with the cache service, which must be shared between requests (not
+             * the array driver). Keys are checked without locks, so two simultaneous requests with the same
+             * key could both run.
+             *
+             * Options:
+             *
+             *   methods   string[]       methods checked (default `POST` and `PATCH`)
+             *   required  bool           answer 400 when the header is missing (default false)
+             *   scope     callable|null  receives the request and returns who owns the key, like the user id:
+             *                            clients that share a key would otherwise receive each other's responses
+             *   lock      int            seconds a request can take before the key is released (default 60)
+             *
+             * @param int   $ttl     Seconds the responses are stored
+             * @param array $options See above
+             *
+             * @return callable
+             */
+            public function idempotent(int $ttl = 86400, array $options = [])
+            {
+                $options += ['methods' => ['POST', 'PATCH'], 'required' => false, 'scope' => null, 'lock' => 60];
+                $methods = array_map('strtoupper', (array) $options['methods']);
+
+                return function ($request, callable $next) use ($ttl, $options, $methods) {
+                    if (!in_array(strtoupper((string) $request->method()), $methods, true)) {
+                        return $next();
+                    }
+
+                    $key = $request->header('Idempotency-Key');
+
+                    if (is_null($key) || '' === trim($key)) {
+                        return $options['required'] ? $this->error(400, 'Bad Request') : $next();
+                    }
+
+                    $key = trim($key);
+
+                    // the draft limits the key to a string of printable characters
+                    if (strlen($key) > 255 || !preg_match('/^[\x21-\x7e ]+$/', $key)) {
+                        return $this->error(400, 'Bad Request');
+                    }
+
+                    $cache = $this->service('cache');
+                    $scope = is_null($options['scope']) ? '' : (string) call_user_func($options['scope'], $request);
+                    $id = 'crystal_idempotency.'.sha1($scope."\0".$key."\0".strtoupper((string) $request->method())."\0".$request->path());
+                    $fingerprint = sha1(http_build_query((array) $request->query())."\0".$request->body());
+                    $stored = $cache->get($id);
+
+                    if (is_array($stored)) {
+                        if (($stored['fingerprint'] ?? null) !== $fingerprint) {
+                            return $this->error(422, 'Unprocessable Content');
+                        }
+
+                        if (!isset($stored['status'])) {
+                            return $this->error(409, 'Conflict');
+                        }
+
+                        $response = $this->service('response')->setStatus((int) $stored['status'])->setBody((string) $stored['body']);
+
+                        foreach ($stored['headers'] as $name => $value) {
+                            $response->setHeader($name, $value);
+                        }
+
+                        return $response->setHeader('Idempotent-Replayed', 'true');
+                    }
+
+                    // the key is reserved while the route runs
+                    $cache->set($id, ['fingerprint' => $fingerprint], max(1, (int) $options['lock']));
+
+                    try {
+                        $response = $next();
+                    } catch (\Throwable $exception) {
+                        $cache->delete($id);
+
+                        throw $exception;
+                    }
+
+                    if ($response->status() >= 500) {
+                        $cache->delete($id);
+
+                        return $response;
+                    }
+
+                    $cache->set($id, [
+                        'fingerprint' => $fingerprint,
+                        'status' => $response->status(),
+                        'headers' => $response->headers(),
+                        'body' => $response->body(),
+                    ], max(1, $ttl));
+
+                    return $response;
+                };
             }
 
             /**
