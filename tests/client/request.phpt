@@ -1,0 +1,92 @@
+--TEST--
+HTTP client
+--SKIPIF--
+<?php
+
+if (!function_exists('proc_open')) {
+    die('Skip: proc_open is required');
+}
+
+?>
+--FILE--
+<?php
+
+$mf = require_once(__DIR__.'/../../crystal.php');
+
+$mf(function () use ($mf) {
+    // a free port for the built-in web server
+    $socket = stream_socket_server('tcp://127.0.0.1:0');
+    $port = (int) substr(strrchr(stream_socket_get_name($socket, false), ':'), 1);
+    fclose($socket);
+
+    // the server logs on the error output once it's listening
+    $process = proc_open(
+        escapeshellarg(PHP_BINARY).' -S 127.0.0.1:'.$port.' '.escapeshellarg(__DIR__.'/fixtures/server.php'),
+        [1 => ['file', '/dev/null', 'w'], 2 => ['pipe', 'w']],
+        $pipes
+    );
+    fgets($pipes[2]);
+    $client = $mf('client');
+    $base = 'http://127.0.0.1:'.$port;
+
+    $r = $client->get($base.'/echo', ['query' => ['a' => 1, 'b' => 'x y'], 'headers' => ['X-Custom' => 'hi'], 'bearer' => 'tok']);
+    $data = $r->json();
+    echo $r->status(), ' ', var_export($r->ok(), true), ' ', $r->header('X-TEST'), ' ', $data['method'], ' ', $data['uri'], ' ', $data['custom'], ' ', $data['authorization'], "\n";
+
+    $data = $client->post($base.'/echo', ['json' => ['name' => 'Zoë']])->json();
+    echo $data['method'], ' ', $data['content_type'], ' ', $data['body'], "\n";
+
+    $data = $client->put($base.'/echo?x=1', ['form' => ['a' => 'b c'], 'query' => ['y' => 2]])->json();
+    echo $data['method'], ' ', $data['uri'], ' ', $data['content_type'], ' ', $data['body'], "\n";
+
+    echo $client->patch($base.'/echo', ['body' => 'raw'])->json()['body'], ' ', $client->delete($base.'/echo')->json()['method'], "\n";
+
+    // errors are responses, redirects are followed
+    $r = $client->get($base.'/status?code=404');
+    echo $r->status(), ' ', var_export($r->ok(), true), ' ', $r->body(), "\n";
+    echo $client->get($base.'/redirect')->json()['uri'], "\n";
+    echo $client->get($base.'/redirect', ['redirects' => 0])->status(), "\n";
+
+    // retries
+    echo $client->get($base.'/flaky')->status(), ' ';
+    echo $client->get($base.'/flaky', ['retries' => 2, 'retry_delay' => 1])->status(), "\n";
+
+    // invalid requests and unreachable servers
+    foreach ([
+        ['GET', 'ftp://example.com'],
+        ['GET', '/relative'],
+        ['GET', $base, ['headers' => ["X-A" => "b\r\nX-B: c"]]],
+        ['GET', $base, ['timeouts' => 3]],
+    ] as $args) {
+        try {
+            $client->request(...$args);
+        } catch (InvalidArgumentException $e) {
+            echo get_class($e), "\n";
+        }
+    }
+
+    try {
+        $client->get('http://127.0.0.1:1', ['timeout' => 2]);
+    } catch (RuntimeException $e) {
+        echo get_class($e), "\n";
+    }
+
+    proc_terminate($process);
+    proc_close($process);
+});
+
+?>
+--EXPECT--
+200 true yes GET /echo?a=1&b=x+y hi Bearer tok
+POST application/json {"name":"Zo\u00eb"}
+PUT /echo?x=1&y=2 application/x-www-form-urlencoded a=b+c
+raw DELETE
+404 false status
+/echo?redirected=1
+302
+503 200
+InvalidArgumentException
+InvalidArgumentException
+InvalidArgumentException
+InvalidArgumentException
+RuntimeException
