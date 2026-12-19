@@ -159,6 +159,7 @@ $mf->delete('/api/users/{id}', function ($id, $response) {
 | `noContent()` | 204 without body |
 | `setEtag($etag, $weak)` / `etag()` / `setLastModified($time)` / `lastModified()` / `isNotModified()` / `isPreconditionFailed()` | entity tag, modification time, 304 and 412 responses, see below |
 | `file($path, $type)` / `download($path, $name, $type)` | send a file inline or as an attachment, see below |
+| `acceptRanges($accept)` / `range()` | partial downloads of files (`Range` requests), see below |
 | `redirect($url, $status = 302)` | `Location` header |
 | `send()` | sends status, headers, cookies and body, used by the router |
 
@@ -263,7 +264,24 @@ $mf->get('/invoices/{id:[0-9]+}.pdf', function (int $id, $response) {
 -   `Content-Type` is detected from the content (`fileinfo` extension) unless `$type` is given or the header is already set, `Content-Length` is set
 -   `setEtag()` works with files: without argument the tag depends on path, size and modification time
 -   `file()` and `download()` throw an `InvalidArgumentException` when the file isn't readable: check it first, and don't build the path from user input without validating it
--   `setBody()`, `write()` and `json()` replace the file; there's no support for `Range` requests
+-   `setBody()`, `write()` and `json()` replace the file
+-   `Range` requests are supported on demand, see below
+
+### Partial downloads
+
+`acceptRanges()` lets the clients download a file in parts (RFC 9110 §14): downloads that can be resumed, and audio and video that can be sought.
+
+```php
+$mf->get('/videos/{id:[0-9]+}.mp4', function (int $id, $response) {
+    return $response->file(__DIR__."/storage/videos/$id.mp4")->setLastModified()->acceptRanges();
+});
+```
+
+-   it sends `Accept-Ranges: bytes`; a request with a single range (`Range: bytes=0-1023`, `bytes=1024-`, `bytes=-500`) receives a `206` with the `Content-Range` header and only those bytes, read from the file in chunks
+-   a range outside of the file receives a `416` with `Content-Range: bytes */size`
+-   the whole file is sent when the request has more ranges, another unit or an invalid range, or when its `If-Range` header isn't the current entity tag (strong comparison) or modification time (use `setEtag()` or `setLastModified()`, without them `If-Range` requests receive the whole file)
+-   HEAD requests, other statuses and the `304` responses are left as they are
+-   `range()` returns the requested bytes (`[first, last]`), `null` for the whole file, `false` when not satisfiable
 
 ## Multiple routes
 
