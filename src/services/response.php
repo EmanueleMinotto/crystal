@@ -276,6 +276,10 @@ $deps['response'] = function () use (&$deps) {
             }
 
             if (true === $this->etag) {
+                if (!is_null($this->file)) {
+                    clearstatcache(true, $this->file);
+                }
+
                 // files aren't read: their path, size and modification time identify them
                 $etag = is_null($this->file)
                     ? sha1($this->body)
@@ -339,6 +343,8 @@ $deps['response'] = function () use (&$deps) {
             if ('' === $type) {
                 $type = function_exists('mime_content_type') ? (string) @mime_content_type($path) : '';
             }
+
+            clearstatcache(true, $path);
 
             $this->file = $path;
             $this->body = '';
