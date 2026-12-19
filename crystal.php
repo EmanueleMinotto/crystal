@@ -6948,7 +6948,16 @@ return new class () {
                 $validator = $this->deps['validator'];
                 $validator = is_callable($validator) ? call_user_func($validator) : $validator;
 
-                return $validator->validate(array_replace($this->query(), $this->input()), $rules, $messages);
+                $data = array_replace($this->query(), $this->input());
+
+                // uploaded files are validated only when asked, with the `file` rule
+                foreach ($rules as $field => $fieldRules) {
+                    if (is_array($fieldRules) && (in_array('file', $fieldRules, true) || isset($fieldRules['file'])) && !is_null($this->file((string) $field))) {
+                        $data[$field] = $this->file((string) $field);
+                    }
+                }
+
+                return $validator->validate($data, $rules, $messages);
             }
 
             /**
@@ -8906,8 +8915,23 @@ return new class () {
          * and `items.*.quantity`, errors are listed with the path of each item (`items.0.quantity`).
          *
          * Empty fields (missing, null, empty strings or arrays) are valid unless required.
+         *
+         * The `unique` and `exists` rules query the `database` service, the `file` rule
+         * checks an uploaded file like the `upload` service does:
+         *
+         *     'email' => ['unique' => ['users', 'email']],                 // no user has this email
+         *     'email' => ['unique' => ['users', 'email', $id]],            // ... except the one with this id (updates)
+         *     'role_id' => ['exists' => ['roles', 'id']],                  // a role has this id
+         *     'avatar' => ['file' => ['max_size' => 1048576, 'types' => ['image/*']]],
          */
-        $deps['validator'] = new class () {
+        $deps['validator'] = new class ($deps) {
+            /**
+             * Dynamic set of dependencies, used to retrieve the database and upload services.
+             *
+             * @var array
+             */
+            private $deps;
+
             /**
              * Custom rules, name => [callable, message].
              *
@@ -8945,8 +8969,19 @@ return new class () {
                 'regex' => 'The :field field format is invalid.',
                 'same' => 'The :field field must match :param.',
                 'confirmed' => 'The :field field confirmation does not match.',
+                'unique' => 'The :field has already been taken.',
+                'exists' => 'The selected :field is invalid.',
+                'file' => 'The :field field must be a valid file.',
                 'custom' => 'The :field field is invalid.',
             ];
+
+            /**
+             * @param array $deps Dynamic set of dependencies.
+             */
+            public function __construct(array &$deps = [])
+            {
+                $this->deps = &$deps;
+            }
 
             /**
              * Add a reusable rule.
@@ -9104,6 +9139,11 @@ return new class () {
                 }
 
                 $empty = is_null($value) || '' === $value || [] === $value;
+
+                // the field of a form without a file selected
+                if (!$empty && is_array($value) && UPLOAD_ERR_NO_FILE === ($value['error'] ?? null) && (in_array('file', $fieldRules, true) || isset($fieldRules['file']))) {
+                    $empty = true;
+                }
 
                 if ($empty) {
                     if (in_array('required', $fieldRules, true)) {
@@ -9295,9 +9335,62 @@ return new class () {
 
                     case 'confirmed':
                         return array_key_exists($field.'_confirmation', $data) && $data[$field.'_confirmation'] === $value;
+
+                    case 'unique':
+                    case 'exists':
+                        return $this->lookup($name, $param, $value, $field);
+
+                    case 'file':
+                        $reason = $this->service('upload')->check($value, (array) $param);
+
+                        return is_null($reason) ? true : $reason;
                 }
 
                 throw new InvalidArgumentException(sprintf('Rule "%s" not defined.', $name));
+            }
+
+            /**
+             * The `unique` and `exists` rules.
+             *
+             * @param array|string $param Table, or [table, column, ignored value, column of the ignored value]
+             */
+            private function lookup(string $name, $param, $value, string $field): bool
+            {
+                $param = array_values((array) $param);
+
+                if (empty($param[0]) || !is_string($param[0])) {
+                    throw new InvalidArgumentException(sprintf('The "%s" rule of the "%s" field needs a table.', $name, $field));
+                }
+
+                if (!is_scalar($value)) {
+                    return false;
+                }
+
+                $column = $param[1] ?? $field;
+                $idColumn = $param[3] ?? 'id';
+                $rows = $this->service('database')->select($param[0], array_unique([$column, $idColumn]), [$column => $value]);
+
+                if ('exists' === $name) {
+                    return !empty($rows);
+                }
+
+                // the row being updated doesn't count
+                if (isset($param[2])) {
+                    $rows = array_filter($rows, function ($row) use ($param, $idColumn) {
+                        return (string) $row[$idColumn] !== (string) $param[2];
+                    });
+                }
+
+                return empty($rows);
+            }
+
+            private function service(string $name)
+            {
+                $service = $this->deps[$name];
+
+                return is_callable($service)
+                    ? call_user_func($service)
+                    : $service;
             }
 
             /**
@@ -9344,9 +9437,10 @@ return new class () {
 
                 return strtr($message, [
                     ':field' => str_replace('_', ' ', $field),
-                    ':param' => implode(', ', array_map('strval', $params)),
-                    ':min' => (string) ($params[0] ?? ''),
-                    ':max' => (string) ($params[1] ?? ''),
+                    // parameters like the options of the `file` rule aren't part of the messages
+                    ':param' => implode(', ', array_map('strval', array_filter($params, 'is_scalar'))),
+                    ':min' => is_scalar($params[0] ?? null) ? (string) $params[0] : '',
+                    ':max' => is_scalar($params[1] ?? null) ? (string) $params[1] : '',
                 ]);
             }
         };
