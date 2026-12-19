@@ -7504,6 +7504,157 @@ return new class () {
                 return $_SERVER['HTTP_'.$key] ?? $default;
             }
 
+            /**
+             * Choose the representation to send among the ones available, by the `Accept` header
+             * (RFC 9110 §12.5.1): q-values and wildcard ranges (`text/*`, or any type) are supported, the most specific
+             * range decides the preference for a type and the first of the available types wins a tie.
+             *
+             * The types can be written as short names: `json`, `html`, `xml`, `text` and `csv`.
+             * Without the header every type is acceptable, so the first one is returned.
+             *
+             * The response depends on the header, send `Vary: Accept` (see `vary()` of the response).
+             *
+             * @param string[] $types Available media types, by preference
+             *
+             * @return string|null One of the types, null when none is acceptable
+             */
+            public function accepts(array $types)
+            {
+                $header = $this->header('Accept');
+
+                if (!is_string($header) || '' === trim($header)) {
+                    return empty($types) ? null : reset($types);
+                }
+
+                $shortcuts = [
+                    'json' => 'application/json',
+                    'html' => 'text/html',
+                    'xml' => 'application/xml',
+                    'text' => 'text/plain',
+                    'csv' => 'text/csv',
+                ];
+
+                $ranges = [];
+
+                foreach (explode(',', $header) as $item) {
+                    $parts = array_map('trim', explode(';', $item));
+                    $range = strtolower(array_shift($parts));
+
+                    if (!preg_match('#^(\*|[^/\s*]+)/(\*|[^/\s*]+)$#', $range)) {
+                        continue;
+                    }
+
+                    $ranges[$range] = $this->quality($parts);
+                }
+
+                $best = null;
+                $bestQuality = 0.0;
+
+                foreach ($types as $type) {
+                    $media = strtolower($shortcuts[strtolower($type)] ?? $type);
+                    list($main) = explode('/', $media.'/');
+
+                    // the most specific range that matches decides
+                    foreach ([$media, $main.'/*', '*/*'] as $range) {
+                        if (isset($ranges[$range])) {
+                            if ($ranges[$range] > $bestQuality) {
+                                $best = $type;
+                                $bestQuality = $ranges[$range];
+                            }
+
+                            break;
+                        }
+                    }
+                }
+
+                return $best;
+            }
+
+            /**
+             * Choose the language to use among the available ones, by the `Accept-Language` header
+             * (RFC 9110 §12.5.4): q-values and `*` are supported, a range matches the languages starting
+             * with it (`en` matches `en-US`) and the other way round (`en-US` falls back to `en`), the
+             * most specific range decides and the first of the available languages wins a tie.
+             *
+             * The response depends on the header, send `Vary: Accept-Language`.
+             *
+             * @param string[]    $languages Available languages, like `en` or `pt-BR`, by preference
+             * @param string|null $default   Returned when none is acceptable, the first language when not set
+             *
+             * @return string|null
+             */
+            public function language(array $languages, $default = null)
+            {
+                $default = is_null($default) && !empty($languages) ? reset($languages) : $default;
+                $header = $this->header('Accept-Language');
+
+                if (!is_string($header) || '' === trim($header)) {
+                    return $default;
+                }
+
+                $ranges = [];
+
+                foreach (explode(',', $header) as $item) {
+                    $parts = array_map('trim', explode(';', $item));
+                    $range = strtolower(array_shift($parts));
+
+                    if ('' !== $range) {
+                        $ranges[$range] = $this->quality($parts);
+                    }
+                }
+
+                $best = null;
+                $bestQuality = 0.0;
+
+                foreach ($languages as $language) {
+                    $tag = strtolower(str_replace('_', '-', $language));
+                    $quality = null;
+                    $length = -1;
+
+                    foreach ($ranges as $range => $q) {
+                        if ('*' === $range) {
+                            $matches = 0;
+                        } elseif ($range === $tag || str_starts_with($tag, $range.'-')) {
+                            $matches = strlen($range) + 1;
+                        } elseif (str_starts_with($range, $tag.'-')) {
+                            // the client asks for a variant of the language: it's better than nothing
+                            $matches = strlen($tag);
+                        } else {
+                            continue;
+                        }
+
+                        // the most specific range decides
+                        if ($matches > $length) {
+                            $length = $matches;
+                            $quality = $q;
+                        }
+                    }
+
+                    if (!is_null($quality) && $quality > $bestQuality) {
+                        $best = $language;
+                        $bestQuality = $quality;
+                    }
+                }
+
+                return is_null($best) ? $default : $best;
+            }
+
+            /**
+             * Value of the `q` parameter in the parameters of a header item, 1 when missing.
+             *
+             * @param string[] $parameters
+             */
+            private function quality(array $parameters): float
+            {
+                foreach ($parameters as $parameter) {
+                    if (preg_match('/^q\s*=\s*([0-9.]+)$/i', $parameter, $match)) {
+                        return max(0.0, min(1.0, (float) $match[1]));
+                    }
+                }
+
+                return 1.0;
+            }
+
             public function cookie(string $name, $default = null)
             {
                 return $_COOKIE[$name] ?? $default;
@@ -7754,6 +7905,26 @@ return new class () {
                     $this->headers[strtolower($name)] = [$name, $value];
 
                     return $this;
+                }
+
+                /**
+                 * Add names to the `Vary` header: the response depends on those request headers (i.e. `Accept`
+                 * and `Accept-Language` after the negotiation), so the caches keep the versions apart.
+                 *
+                 * @param string ...$names Request header names
+                 */
+                public function vary(string ...$names)
+                {
+                    $current = (string) $this->header('Vary');
+                    $list = '' === $current ? [] : array_map('trim', explode(',', $current));
+
+                    foreach ($names as $name) {
+                        if (!in_array('*', $list, true) && !in_array(strtolower($name), array_map('strtolower', $list), true)) {
+                            $list[] = $name;
+                        }
+                    }
+
+                    return empty($list) ? $this : $this->setHeader('Vary', implode(', ', $list));
                 }
 
                 public function removeHeader(string $name)

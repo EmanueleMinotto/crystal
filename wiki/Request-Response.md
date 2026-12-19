@@ -34,6 +34,7 @@ $mf->post('/users/{id}', function ($request) {
     $request->ip();                   // REMOTE_ADDR, proxies headers aren't trusted
     $request->isSecure();             // HTTPS
     $request->isJson();               // JSON Content-Type
+    $request->accepts(['json', 'html']); // content negotiation, see below
 });
 ```
 
@@ -74,6 +75,35 @@ $mf->post('/api/users', function ($request) {
     // ...
 });
 ```
+
+### Content negotiation
+
+`accepts($types)` chooses the representation to send by the `Accept` header (RFC 9110), and `language($languages)` the language by `Accept-Language`.
+Both return one of the values you pass, in the case you wrote it, so the first one is the preferred one when the client has no preference:
+
+```php
+$mf->get('/posts/{id:[0-9]+}', function (int $id, $request, $response, $database) {
+    $post = $database->read('posts', $id);
+    $response->vary('Accept', 'Accept-Language');
+
+    $lang = $request->language(['en', 'it', 'pt-BR']); // "en" when none is acceptable
+
+    switch ($request->accepts(['json', 'html'])) {
+        case 'json':
+            return $response->json($post);
+        case 'html':
+            return $response->write('<h1>'.htmlspecialchars($post['title']).'</h1>');
+        default:
+            return $response->setStatus(406)->write('Not Acceptable');
+    }
+});
+```
+
+-   `accepts()` understands q-values (`application/json;q=0.9`), `text/*` and any-type ranges: the most specific range decides the preference of each type and the first available type wins a tie; it returns `null` when none is acceptable (answer with a `406`)
+-   the types can be `json`, `html`, `xml`, `text` and `csv` instead of the media types
+-   without the header every type is acceptable, so the first one is returned
+-   `language()` matches `it` with `it-IT` and the other way round (the client asking for `pt-BR` gets `pt` when it's the only Portuguese available), `q=0` excludes a language, and the second argument is the language returned when none is acceptable (the first one by default)
+-   the caches must know that the response depends on those headers: `$response->vary('Accept', 'Accept-Language')` adds them to the `Vary` header, without repeating names
 
 ### Attributes
 
@@ -150,7 +180,7 @@ $mf->delete('/api/users/{id}', function ($id, $response) {
 | Method | Description |
 | --- | --- |
 | `status()` / `setStatus($code)` | status code, 200 by default |
-| `header($name)` / `setHeader($name, $value)` / `removeHeader($name)` / `headers()` | names are case insensitive |
+| `header($name)` / `setHeader($name, $value)` / `removeHeader($name)` / `headers()` / `vary(...$names)` | names are case insensitive, `vary()` adds request headers to `Vary` |
 | `cookie($name, $value, $options)` / `forgetCookie($name)` / `cookies()` | options of [setcookie](https://www.php.net/manual/en/function.setcookie.php), by default `httponly`, `samesite=Lax`, `secure` on HTTPS, path `/` |
 | `body()` / `setBody($body)` / `write($content)` | |
 | `json($data, $status, $flags)` | JSON body with the `Content-Type` header, `$flags` of [json_encode](https://www.php.net/manual/en/function.json-encode.php) (the `json_flags` setting when `null`) |

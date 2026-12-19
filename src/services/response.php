@@ -131,6 +131,26 @@ $deps['response'] = function () use (&$deps) {
             return $this;
         }
 
+        /**
+         * Add names to the `Vary` header: the response depends on those request headers (i.e. `Accept`
+         * and `Accept-Language` after the negotiation), so the caches keep the versions apart.
+         *
+         * @param string ...$names Request header names
+         */
+        public function vary(string ...$names)
+        {
+            $current = (string) $this->header('Vary');
+            $list = '' === $current ? [] : array_map('trim', explode(',', $current));
+
+            foreach ($names as $name) {
+                if (!in_array('*', $list, true) && !in_array(strtolower($name), array_map('strtolower', $list), true)) {
+                    $list[] = $name;
+                }
+            }
+
+            return empty($list) ? $this : $this->setHeader('Vary', implode(', ', $list));
+        }
+
         public function removeHeader(string $name)
         {
             unset($this->headers[strtolower($name)]);
