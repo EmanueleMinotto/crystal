@@ -16,6 +16,7 @@
 -   [[Queue]]
 -   [[Scheduler]]
 -   [[Upload]]
+-   [[Client]]
 
 **Services**
 
