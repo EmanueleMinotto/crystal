@@ -123,6 +123,27 @@ $mf->get('/report', function ($request, $client) {
 
 The `tracing()` middleware of the `http` service sends the identifier back in the `X-Request-Id` header and adds `request_id` and `trace_id` to the shared context of the [[Logger]], see [[Middleware]].
 
+### Cookies
+
+`cookie($name, $value, $options)` accepts the options of `setcookie()` and two more, to make the cookies safer (RFC 6265bis):
+
+```php
+// "__Host-sid": the browsers accept it only over HTTPS, for the whole host, set by this host and not by its subdomains
+$response->cookie('sid', $id, ['prefix' => 'host']);
+$request->cookie('__Host-sid'); // the name is the one with the prefix
+
+// "__Secure-theme": only over HTTPS
+$response->cookie('theme', 'dark', ['prefix' => 'secure']);
+
+// a CHIPS cookie, stored by the browser separately for each top-level site (an embedded widget, for example)
+$response->cookie('widget', 'on', ['partitioned' => true]);
+```
+
+-   `prefix` is `host` or `secure`: the name gets the `__Host-` or `__Secure-` prefix and the options the browsers require are set (`secure`, and for `host` the path `/` and no domain); forget the cookie with the same options, `forgetCookie('sid', ['prefix' => 'host'])`
+-   `partitioned` adds the `Partitioned` attribute: the cookie is `secure` and `samesite=None` unless you set another one, and it's sent with its own `Set-Cookie` header because `setcookie()` supports it only from PHP 8.5; the name, the path and the domain must be valid, otherwise an `InvalidArgumentException` is thrown
+-   `cookieHeader($name)` returns the `Set-Cookie` header of a cookie
+-   the session cookie can have a prefix too, set the name before using the session: `ini_set('session.name', '__Host-sid')` (see [[Session]])
+
 ### Attributes
 
 Attributes share values between [[Middleware]] and callbacks:
@@ -199,7 +220,7 @@ $mf->delete('/api/users/{id}', function ($id, $response) {
 | --- | --- |
 | `status()` / `setStatus($code)` | status code, 200 by default |
 | `header($name)` / `setHeader($name, $value)` / `removeHeader($name)` / `headers()` / `vary(...$names)` | names are case insensitive, `vary()` adds request headers to `Vary` |
-| `cookie($name, $value, $options)` / `forgetCookie($name)` / `cookies()` | options of [setcookie](https://www.php.net/manual/en/function.setcookie.php), by default `httponly`, `samesite=Lax`, `secure` on HTTPS, path `/` |
+| `cookie($name, $value, $options)` / `forgetCookie($name)` / `cookies()` / `cookieHeader($name)` | options of [setcookie](https://www.php.net/manual/en/function.setcookie.php), by default `httponly`, `samesite=Lax`, `secure` on HTTPS, path `/`; more options in [Cookies](#cookies) |
 | `body()` / `setBody($body)` / `write($content)` | |
 | `json($data, $status, $flags)` | JSON body with the `Content-Type` header, `$flags` of [json_encode](https://www.php.net/manual/en/function.json-encode.php) (the `json_flags` setting when `null`) |
 | `created($data, $location)` | 201 with the `Location` header, JSON body when `$data` isn't `null` |

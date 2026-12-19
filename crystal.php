@@ -8360,10 +8360,35 @@ return new class () {
                  * By default cookies are `httponly`, `samesite=Lax`, `secure` on HTTPS
                  * and valid for the whole domain.
                  *
+                 * More options:
+                 *
+                 *   prefix       `host` names the cookie `__Host-name`, `secure` names it `__Secure-name` (RFC 6265bis):
+                 *                the browsers refuse them unless they're sent over HTTPS, the `__Host-` ones can't be
+                 *                set by subdomains or for other paths either, so the options `secure`, `path` and
+                 *                `domain` are set as they require
+                 *   partitioned  a CHIPS cookie, stored separately for each top-level site (third party contexts, like an
+                 *                embedded widget): it's `secure`, and `samesite=None` unless it's set
+                 *
+                 * The name of a prefixed cookie is the one with the prefix, use it to read the cookie and to forget it.
+                 *
                  * @link https://www.php.net/manual/en/function.setcookie.php
+                 *
+                 * @throws InvalidArgumentException When the name, the path or the domain of a partitioned cookie can't be in the header
                  */
                 public function cookie(string $name, string $value, array $options = [])
                 {
+                    $prefix = $options['prefix'] ?? null;
+                    unset($options['prefix']);
+
+                    if ('host' === $prefix || 'secure' === $prefix) {
+                        $name = ('host' === $prefix ? '__Host-' : '__Secure-').$name;
+                        $options = array_merge($options, ['secure' => true] + ('host' === $prefix ? ['path' => '/', 'domain' => ''] : []));
+                    }
+
+                    if (!empty($options['partitioned'])) {
+                        $options = array_merge(['samesite' => 'None'], $options, ['secure' => true, 'partitioned' => true]);
+                    }
+
                     $this->cookies[$name] = [$value, $options + [
                         'expires' => 0,
                         'path' => '/',
@@ -8373,7 +8398,64 @@ return new class () {
                         'samesite' => 'Lax',
                     ]];
 
+                    if (!empty($options['partitioned'])) {
+                        // the header of these cookies is built here: validate what goes in it
+                        $this->cookieHeader($name);
+                    }
+
                     return $this;
+                }
+
+                /**
+                 * The `Set-Cookie` header of a cookie, like `send()` sends it.
+                 *
+                 * @return string|null Null when there's no cookie with that name
+                 *
+                 * @throws InvalidArgumentException When the name, the path or the domain can't be in the header
+                 */
+                public function cookieHeader(string $name)
+                {
+                    if (!isset($this->cookies[$name])) {
+                        return null;
+                    }
+
+                    list($value, $options) = $this->cookies[$name];
+
+                    if (!preg_match("/^[!#$%&'*+.^_`|~0-9A-Za-z-]+\$/", $name)) {
+                        throw new InvalidArgumentException('Invalid cookie name: '.$name);
+                    }
+
+                    foreach (['path', 'domain'] as $option) {
+                        if (preg_match('/[;\x00-\x20\x7f]/', (string) $options[$option])) {
+                            throw new InvalidArgumentException('Invalid cookie '.$option.': '.$options[$option]);
+                        }
+                    }
+
+                    $expires = (int) $options['expires'];
+                    $header = $name.'='.('' === $value ? 'deleted' : urlencode($value));
+
+                    if ('' === $value && $expires <= 0) {
+                        $expires = 1;
+                    }
+
+                    if ($expires > 0) {
+                        $header .= '; Expires='.gmdate('D, d M Y H:i:s', $expires).' GMT; Max-Age='.max(0, $expires - time());
+                    }
+
+                    if ('' !== (string) $options['path']) {
+                        $header .= '; Path='.$options['path'];
+                    }
+
+                    if ('' !== (string) $options['domain']) {
+                        $header .= '; Domain='.$options['domain'];
+                    }
+
+                    $header .= !empty($options['secure']) ? '; Secure' : '';
+                    $header .= !empty($options['httponly']) ? '; HttpOnly' : '';
+                    $header .= !empty($options['samesite']) ? '; SameSite='.ucfirst(strtolower($options['samesite'])) : '';
+                    $header .= !empty($options['partitioned']) ? '; Partitioned' : '';
+
+                    return $header;
                 }
 
                 /**
@@ -8912,6 +8994,15 @@ return new class () {
 
                     foreach ($this->cookies as $name => $cookie) {
                         list($value, $options) = $cookie;
+
+                        if (!empty($options['partitioned'])) {
+                            // setcookie() doesn't support it before PHP 8.5
+                            header('Set-Cookie: '.$this->cookieHeader($name), false);
+
+                            continue;
+                        }
+
+                        unset($options['partitioned']);
 
                         if (PHP_VERSION_ID >= 70300) {
                             setcookie($name, $value, $options);
