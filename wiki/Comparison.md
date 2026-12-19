@@ -33,53 +33,24 @@ Crystal is the only one in the list that runs on PHP 7.0 and is distributed as a
 | Queues, scheduler | database queue and cron scheduler | no | no | no | yes | yes (Messenger, Scheduler) |
 | CLI | callbacks in CLI mode | no | Runway (add-on) | yes | Artisan | Console |
 
-Core packages only: most features missing in microframeworks can be added with third-party packages, when Composer is available.
+Core packages only: Composer can add most missing features to the microframeworks.
 
 ## Compared with...
 
-### Laravel and Symfony
-
-Full-stack frameworks with an ORM, queues, scheduling, a CLI, starter kits and a huge ecosystem.
-They need Composer, recent PHP versions (8.3+ and 8.4+) and install thousands of files in `vendor/`.
-
-Choose them for applications that will grow, teams, long-term projects, and anything needing background jobs.
-Choose crystal when you can't (or don't want to) use Composer and a CLI, or the hosting is limited, see [[When to use crystal]].
-
-### Laminas MVC and Mezzio
-
-Laminas MVC is in security-only maintenance until the end of PHP 8.4 security support (31 December 2028), the Laminas project recommends Mezzio for new projects.
-Mezzio is a PSR-15 middleware framework: a good choice when interoperability with PSR-7/PSR-15 packages matters, which crystal doesn't provide.
-
-### Lumen
-
-Laravel itself no longer recommends starting new projects with Lumen, and suggests Laravel instead.
-Crystal covers the same "small API or site" use case without dependencies.
-
-### Slim
-
-The most similar to crystal in scope, with strict PSR-7, PSR-11 and PSR-15 support: any PSR middleware or container can be used.
-Slim provides only routing and middlewares, everything else comes from Composer packages.
-Crystal includes database, authentication, sessions, CSRF, validation, cache, mail, templates and migrations out of the box, but without PSR interoperability.
-
-### Flight and Fat-Free
-
-Both have no dependencies, like crystal, and can be used without Composer.
-Fat-Free includes more data tools (SQL mappers, a template engine), Flight is focused on routing and simplicity.
-Crystal is a single file, supports older PHP versions and includes authentication, CSRF and validation.
-
-### Leaf
-
-A modern modular microframework requiring PHP 8.2 and Composer, with features installed as separate packages.
+-   **Laravel and Symfony**: full-stack frameworks with an ORM, queues, scheduling, a CLI, starter kits and a huge ecosystem. They need Composer, PHP 8.3+ / 8.4+ and install thousands of files in `vendor/`. Choose them for growing applications, teams, long-term projects and background jobs. Choose crystal when you can't use Composer and a CLI, or the hosting is limited, see [[When to use crystal]].
+-   **Laminas MVC and Mezzio**: Laminas MVC is in security-only maintenance until the end of PHP 8.4 security support (31 December 2028), and Laminas recommends Mezzio for new projects. Mezzio is a PSR-15 middleware framework: pick it when PSR-7/PSR-15 interoperability matters, which crystal doesn't provide.
+-   **Lumen**: Laravel no longer recommends it for new projects. Crystal covers the same "small API or site" case without dependencies.
+-   **Slim**: the closest in scope, with strict PSR-7, PSR-11 and PSR-15 support, so any PSR middleware or container works. It provides only routing and middlewares: the rest comes from Composer packages. Crystal includes database, authentication, sessions, CSRF, validation, cache, mail, templates and migrations, without PSR interoperability.
+-   **Flight and Fat-Free**: both have no dependencies and work without Composer. Fat-Free has more data tools (SQL mappers, a template engine), Flight focuses on routing. Crystal is a single file, supports older PHP and includes authentication, CSRF and validation.
+-   **Leaf**: a modern modular microframework that needs PHP 8.2 and Composer, with features as separate packages.
 
 ## Crystal limitations
 
-These are the limits to know before choosing crystal:
-
--   **No PSR-7/PSR-15 interoperability**: PSR middlewares and request handlers can't be used directly.
--   **No ORM**: the database helpers are CRUD operations over PDO.
--   **Basic queues and scheduler**: the [[Queue]] stores the jobs in the database and the [[Scheduler]] runs from cron, there are no long-running workers, priorities, batches or dashboards.
--   **Regular expression routing**: routes are matched one by one and callbacks run in shutdown functions, an unusual design that allows multiple matching routes (see [[Routing]]).
--   **Output of the routes is buffered** until the end of the script, so streaming large responses isn't supported (see [[Request Response]]).
--   **Small ecosystem and community**: no plugins, few examples outside this wiki.
--   **Not on Packagist**: it's installed by copying `crystal.php`.
--   **No benchmarks** have been published: for most small applications the bottleneck is the database, not the framework.
+-   **No PSR-7/PSR-15**: PSR middlewares and request handlers can't be used directly.
+-   **No ORM**: the database helpers are CRUD over PDO.
+-   **Basic queues and scheduler**: the [[Queue]] stores jobs in the database and the [[Scheduler]] runs from cron, with no long-running workers, priorities, batches or dashboards.
+-   **Regular expression routing**: routes match one by one and callbacks run in shutdown functions, which allows multiple matching routes (see [[Routing]]).
+-   **Buffered output**: streaming large responses isn't supported (see [[Request Response]]).
+-   **Small ecosystem**: no plugins, few examples outside this wiki.
+-   **Not on Packagist**: you install it by copying `crystal.php`.
+-   **No published benchmarks**: in most small applications the bottleneck is the database, not the framework.

@@ -1,5 +1,5 @@
-The `limiter` service limits how many times something can happen in a period, like the requests to an API, using the [[Cache]] service.
-Hits are counted in fixed windows: the window starts with the first hit and when it ends the counter starts again from zero.
+The `limiter` service limits how often something can happen in a period, like API requests, using the [[Cache]].
+Hits are counted in fixed windows: a window starts with the first hit, and the counter restarts from zero when it ends.
 
 ```php
 // the cache must be shared between requests, the array driver isn't
@@ -8,7 +8,7 @@ $mf('cache')::setDriver('filename', __DIR__.'/cache');
 
 ## Limiting routes
 
-`$mf('limiter')->middleware($max, $seconds, $key)` is a [[Middleware]] allowing `$max` requests every `$seconds` (by default 60 requests per minute):
+`$mf('limiter')->middleware($max, $seconds, $key)` is a [[Middleware]] allowing `$max` requests every `$seconds` (60 per minute by default):
 
 ```php
 $limiter = $mf('limiter');
@@ -25,20 +25,18 @@ $mf('router')->group('/api', function ($route) {
 }, [$limiter->middleware(60, 60)]);
 ```
 
-Responses have the `X-RateLimit-Limit` and `X-RateLimit-Remaining` headers.
-The fourth argument has options: `headers` chooses the format of the headers, a list of `legacy` (the ones above, the default) and `standard`, and `name` is the identifier of the policy in the standard headers (`default`).
+Responses have `X-RateLimit-Limit` and `X-RateLimit-Remaining` headers.
+The fourth argument has options: `headers` is a list of formats, `legacy` (those above, the default) and `standard`, and `name` identifies the policy in the standard headers (`default`).
 
 ```php
 $limiter->middleware(100, 60, null, ['headers' => ['legacy', 'standard'], 'name' => 'api']);
 ```
 
-The `standard` headers are the ones of the IETF draft [RateLimit header fields for HTTP](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/), which isn't an RFC yet and changed between its revisions: the policy of the quota and the available requests with the seconds before the window ends, like `RateLimit-Policy: "api";q=100;w=60` and `RateLimit: "api";a=99;w=42`.
-Keep `legacy` too until your clients are ready for them.
-When the limit is reached, the route isn't invoked and a 429 response is returned with the `Retry-After` header (seconds before the window ends).
-The 429 response is rendered by the [[Errors]] service, so it's JSON when the client asks for it and it can be customized with `setRenderer()`.
+The `standard` headers follow the IETF draft [RateLimit header fields for HTTP](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/), not an RFC yet and changed between revisions, like `RateLimit-Policy: "api";q=100;w=60` and `RateLimit: "api";a=99;w=42`. Keep `legacy` too until your clients are ready.
+At the limit the route isn't invoked and a 429 with `Retry-After` is returned, rendered by [[Errors]] (JSON when the client asks, customizable with `setRenderer()`).
 
-By default the requests are counted for each IP address (see `$request->ip()` in [[Request Response]]): behind a proxy or Cloudflare, set the trusted proxies or every client would share the same counter.
-The third argument receives the request and returns the key of the counter, e.g. to limit each user of the [[Authentication]]:
+Requests are counted per IP address (see `$request->ip()` in [[Request Response]]): behind a proxy or Cloudflare, set the trusted proxies or every client shares one counter.
+The third argument receives the request and returns the counter key, for example to limit each [[Authentication]] user:
 
 ```php
 $limiter->middleware(1000, 3600, function ($request) use ($mf) {
@@ -48,8 +46,7 @@ $limiter->middleware(1000, 3600, function ($request) use ($mf) {
 });
 ```
 
-**Counters are shared by the routes using the same key**, so the limit of a group applies to all its routes together.
-To give a route its own limit, add a prefix to the key:
+**Routes with the same key share a counter**, so a group's limit applies to all its routes together. Give a route its own limit with a key prefix:
 
 ```php
 $limiter->middleware(5, 60, function ($request) {
@@ -59,7 +56,7 @@ $limiter->middleware(5, 60, function ($request) {
 
 ## Counting hits
 
-The counters can be used directly, e.g. to limit an action instead of a route:
+Use the counters directly to limit an action instead of a route:
 
 ```php
 $mf->post('/newsletter', function ($request, $limiter, $errors) {
@@ -89,5 +86,5 @@ $limiter->clear($key);                 // reset the counter
 
 ## Limits
 
-Counters are read and written without locks: with many concurrent requests a few more hits than the limit can be allowed.
-For failed logins, use the throttling of the [[Authentication]].
+Counters have no locks, so many concurrent requests can exceed the limit slightly.
+For failed logins, use the throttling of [[Authentication]].

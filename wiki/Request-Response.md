@@ -1,4 +1,4 @@
-Route callbacks can receive the request as the `$request` parameter and return a new `$response`:
+Route callbacks can receive the request as `$request` and return a `$response`:
 
 ```php
 $mf->post('/api/users', function ($request, $response) {
@@ -9,7 +9,7 @@ $mf->post('/api/users', function ($request, $response) {
 ```
 
 Both are optional: callbacks using `echo`, `header()` and the superglobals keep working.
-Outside the parameters, they're available as `$mf('request')` and `$mf('response')`.
+Outside the parameters they are `$mf('request')` and `$mf('response')`.
 
 ## Request
 
@@ -30,8 +30,8 @@ $mf->post('/users/{id}', function ($request) {
     $request->body();                 // raw body
     $request->header('Accept');       // header names are case insensitive
     $request->cookie('theme');
-    $request->file('avatar');         // as described in $_FILES, see [[Upload]]
-    $request->ip();                   // REMOTE_ADDR, proxies headers aren't trusted
+    $request->file('avatar');         // as in $_FILES, see Upload
+    $request->ip();                   // REMOTE_ADDR, proxy headers aren't trusted
     $request->isSecure();             // HTTPS
     $request->isJson();               // JSON Content-Type
     $request->accepts(['json', 'html']); // content negotiation, see below
@@ -40,7 +40,7 @@ $mf->post('/users/{id}', function ($request) {
 
 ### Typed values
 
-Values of the query string and of the body (the body takes precedence) can be read with their type: the default value is used when they're missing or invalid, like an array sent as `?email[]=...`.
+Values of the query string and of the body (the body wins) can be read with a type: the default is used when they're missing or invalid, like an array sent as `?email[]=...`.
 
 ```php
 $request->string('email');            // "" when missing
@@ -52,14 +52,14 @@ $request->only(['name', 'email']);    // the values sent of these fields
 
 ### Behind a proxy
 
-Behind a load balancer, a reverse proxy or Cloudflare, `REMOTE_ADDR` is the address of the proxy.
-Trust the `X-Forwarded-For` header of your proxies, so `ip()` returns the address of the client (used by the [[Rate Limiting]] and the throttling of the [[Authentication]] too):
+Behind a load balancer or Cloudflare, `REMOTE_ADDR` is the address of the proxy.
+Trust the `X-Forwarded-For` header of your proxies, so `ip()` returns the client (the [[Rate Limiting]] and the throttling of [[Authentication]] use it too):
 
 ```php
 $mf('request')->setTrustedProxies(['10.0.0.0/8', '192.168.1.10']);
 ```
 
-Only the addresses sent by the trusted proxies are used: the header is ignored for the other requests, so clients can't fake their address.
+The header is ignored for requests that don't come from a trusted proxy, so clients can't fake their address.
 
 ### Validating the input
 
@@ -78,8 +78,8 @@ $mf->post('/api/users', function ($request) {
 
 ### Content negotiation
 
-`accepts($types)` chooses the representation to send by the `Accept` header (RFC 9110), and `language($languages)` the language by `Accept-Language`.
-Both return one of the values you pass, in the case you wrote it, so the first one is the preferred one when the client has no preference:
+`accepts($types)` picks the representation from the `Accept` header (RFC 9110), and `language($languages)` the language from `Accept-Language`.
+Both return one of your values, so the first one wins when the client has no preference:
 
 ```php
 $mf->get('/posts/{id:[0-9]+}', function (int $id, $request, $response, $database) {
@@ -99,17 +99,16 @@ $mf->get('/posts/{id:[0-9]+}', function (int $id, $request, $response, $database
 });
 ```
 
--   `accepts()` understands q-values (`application/json;q=0.9`), `text/*` and any-type ranges: the most specific range decides the preference of each type and the first available type wins a tie; it returns `null` when none is acceptable (answer with a `406`)
--   the types can be `json`, `html`, `xml`, `text` and `csv` instead of the media types
--   without the header every type is acceptable, so the first one is returned
--   `language()` matches `it` with `it-IT` and the other way round (the client asking for `pt-BR` gets `pt` when it's the only Portuguese available), `q=0` excludes a language, and the second argument is the language returned when none is acceptable (the first one by default)
--   the caches must know that the response depends on those headers: `$response->vary('Accept', 'Accept-Language')` adds them to the `Vary` header, without repeating names
+-   `accepts()` understands q-values, `text/*` and `*/*`; it returns `null` when nothing is acceptable (answer `406`)
+-   the types can be `json`, `html`, `xml`, `text` and `csv` instead of media types
+-   `language()` matches `it` with `it-IT` and the other way round, `q=0` excludes a language, and the second argument is the fallback (the first language by default)
+-   `$response->vary('Accept', 'Accept-Language')` tells the caches that the response depends on those headers
 
 ### Request identifiers and tracing
 
-`$request->id()` identifies the request: the `X-Request-Id` header when the client or the proxy sends a valid one (up to 128 letters, digits and `._~:@/+=-`), a new random one otherwise, always the same during the request.
-`$request->trace()` reads the `traceparent` header of the [W3C Trace Context](https://www.w3.org/TR/trace-context/): an array with `version`, `trace_id`, `parent_id`, `flags` and `sampled`, or `null` when it's missing or invalid.
-`$request->traceparent()` is the header to send to the other servers, with the trace of the request (or a new one) and a new span:
+-   `$request->id()` is the `X-Request-Id` header when the client sends a valid one (up to 128 letters, digits and `._~:@/+=-`), a random one otherwise
+-   `$request->trace()` reads the `traceparent` header of the [W3C Trace Context](https://www.w3.org/TR/trace-context/): `version`, `trace_id`, `parent_id`, `flags` and `sampled`, or `null`
+-   `$request->traceparent()` is the header to send to other servers, with a new span
 
 ```php
 $mf->get('/report', function ($request, $client) {
@@ -121,32 +120,32 @@ $mf->get('/report', function ($request, $client) {
 });
 ```
 
-The `tracing()` middleware of the `http` service sends the identifier back in the `X-Request-Id` header and adds `request_id` and `trace_id` to the shared context of the [[Logger]], see [[Middleware]].
+The `tracing()` middleware does the rest, see [[Middleware]].
 
 ### Cookies
 
-`cookie($name, $value, $options)` accepts the options of `setcookie()` and two more, to make the cookies safer (RFC 6265bis):
+`cookie($name, $value, $options)` takes the options of `setcookie()` and two more, for safer cookies (RFC 6265bis):
 
 ```php
-// "__Host-sid": the browsers accept it only over HTTPS, for the whole host, set by this host and not by its subdomains
+// "__Host-sid": HTTPS only, for the whole host, not settable by subdomains
 $response->cookie('sid', $id, ['prefix' => 'host']);
-$request->cookie('__Host-sid'); // the name is the one with the prefix
+$request->cookie('__Host-sid'); // the name includes the prefix
 
-// "__Secure-theme": only over HTTPS
+// "__Secure-theme": HTTPS only
 $response->cookie('theme', 'dark', ['prefix' => 'secure']);
 
-// a CHIPS cookie, stored by the browser separately for each top-level site (an embedded widget, for example)
+// a CHIPS cookie, stored separately for each top-level site (like an embedded widget)
 $response->cookie('widget', 'on', ['partitioned' => true]);
 ```
 
--   `prefix` is `host` or `secure`: the name gets the `__Host-` or `__Secure-` prefix and the options the browsers require are set (`secure`, and for `host` the path `/` and no domain); forget the cookie with the same options, `forgetCookie('sid', ['prefix' => 'host'])`
--   `partitioned` adds the `Partitioned` attribute: the cookie is `secure` and `samesite=None` unless you set another one, and it's sent with its own `Set-Cookie` header because `setcookie()` supports it only from PHP 8.5; the name, the path and the domain must be valid, otherwise an `InvalidArgumentException` is thrown
+-   `prefix` is `host` or `secure`: the name gets `__Host-` or `__Secure-` and the options browsers require are set; forget the cookie with the same options, `forgetCookie('sid', ['prefix' => 'host'])`
+-   `partitioned` adds `Partitioned`, with `secure` and `samesite=None` unless you set others; an invalid name, path or domain throws `InvalidArgumentException`
 -   `cookieHeader($name)` returns the `Set-Cookie` header of a cookie
--   the session cookie can have a prefix too, set the name before using the session: `ini_set('session.name', '__Host-sid')` (see [[Session]])
+-   the session cookie can have a prefix too: `ini_set('session.name', '__Host-sid')` before using the [[Session]]
 
 ### Attributes
 
-Attributes share values between [[Middleware]] and callbacks:
+Attributes pass values from a [[Middleware]] to the callback:
 
 ```php
 $locale = function ($request, callable $next) {
@@ -162,7 +161,7 @@ $mf->get('/', $mf('middleware')->wrap(function ($request) {
 
 ## Response
 
-`$response` (or `$mf('response')`) is a new response each time, its methods can be chained:
+`$response` (or `$mf('response')`) is a new response each time, and its methods can be chained:
 
 ```php
 // JSON
@@ -194,7 +193,7 @@ $mf->get('/report.csv', function ($response) {
 });
 ```
 
-Status, headers and cookies are sent only at the end, so they can be changed at any time.
+Everything is sent at the end, so status, headers and cookies can be changed at any time.
 
 ### Created, accepted and empty responses
 
@@ -219,37 +218,33 @@ $mf->delete('/api/users/{id}', function ($id, $response) {
 | Method | Description |
 | --- | --- |
 | `status()` / `setStatus($code)` | status code, 200 by default |
-| `header($name)` / `setHeader($name, $value)` / `removeHeader($name)` / `headers()` / `vary(...$names)` | names are case insensitive, `vary()` adds request headers to `Vary` |
-| `cookie($name, $value, $options)` / `forgetCookie($name)` / `cookies()` / `cookieHeader($name)` | options of [setcookie](https://www.php.net/manual/en/function.setcookie.php), by default `httponly`, `samesite=Lax`, `secure` on HTTPS, path `/`; more options in [Cookies](#cookies) |
+| `header($name)` / `setHeader($name, $value)` / `removeHeader($name)` / `headers()` / `vary(...$names)` | names are case insensitive; `vary()` adds request headers to `Vary` |
+| `cookie($name, $value, $options)` / `forgetCookie($name)` / `cookies()` / `cookieHeader($name)` | options of [setcookie](https://www.php.net/manual/en/function.setcookie.php); by default `httponly`, `samesite=Lax`, `secure` on HTTPS, path `/` |
 | `body()` / `setBody($body)` / `write($content)` | |
-| `json($data, $status, $flags)` | JSON body with the `Content-Type` header, `$flags` of [json_encode](https://www.php.net/manual/en/function.json-encode.php) (the `json_flags` setting when `null`) |
-| `created($data, $location)` | 201 with the `Location` header, JSON body when `$data` isn't `null` |
+| `json($data, $status, $flags)` | JSON body and `Content-Type`; `$flags` of [json_encode](https://www.php.net/manual/en/function.json-encode.php) (the `json_flags` setting when `null`) |
+| `created($data, $location)` | 201 with `Location`, JSON body when `$data` isn't `null` |
 | `accepted($data)` | 202, JSON body when `$data` isn't `null` |
 | `noContent()` | 204 without body |
-| `setEtag($etag, $weak)` / `etag()` / `setLastModified($time)` / `lastModified()` / `isNotModified()` / `isPreconditionFailed()` | entity tag, modification time, 304 and 412 responses, see below |
-| `file($path, $type)` / `download($path, $name, $type)` | send a file inline or as an attachment, see below |
-| `acceptRanges($accept)` / `range()` | partial downloads of files (`Range` requests), see below |
+| `setEtag($etag, $weak)` / `etag()` / `setLastModified($time)` / `lastModified()` / `isNotModified()` / `isPreconditionFailed()` | conditional requests, see below |
+| `file($path, $type)` / `download($path, $name, $type)` | send a file inline or as an attachment |
+| `acceptRanges($accept)` / `range()` | partial downloads (`Range` requests) |
 | `redirect($url, $status = 302)` | `Location` header |
-| `send()` | sends status, headers, cookies and body, used by the router |
+| `send()` | sends everything, used by the router |
 
-## Returning arrays
+### Returning arrays
 
-Arrays and [`JsonSerializable`](https://www.php.net/manual/en/class.jsonserializable.php) objects returned by a callback are JSON responses, like the ones of `$response->json()`:
+Arrays and [`JsonSerializable`](https://www.php.net/manual/en/class.jsonserializable.php) objects returned by a callback are JSON responses, which [[Middleware]] can change.
+Other values (like strings) are ignored.
 
 ```php
 $mf->get('/api/users', function () {
-    return ['users' => ['Alice', 'Bob']];
+    return ['users' => ['Alice', 'Bob']]; // {"users":["Alice","Bob"]}
 });
-
-// {"users":["Alice","Bob"]}
 ```
-
-Like the other responses, they're sent by the router and they can be changed by [[Middleware]].
-Other values (like strings) are ignored.
 
 ### JSON flags
 
-The `json_flags` setting contains the default flags of `json_encode()` for every JSON response, error responses and [[Pagination]] included (`0` when not set):
+The `json_flags` setting holds the default `json_encode()` flags of every JSON response, including errors and [[Pagination]] (`0` when not set):
 
 ```php
 $mf('json_flags', JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -258,10 +253,10 @@ $mf('response')->json(['name' => 'Zoë']);                // {"name":"Zoë"}
 $mf('response')->json(['name' => 'Zoë'], 200, JSON_PRETTY_PRINT); // flags of a single response
 ```
 
-## Conditional requests: entity tags, modification times, 304 and 412
+## Conditional requests
 
-`setEtag($etag)` sets the `ETag` header: when the client sends a matching `If-None-Match` header, the response is sent as a 304 without body.
-Without argument, the tag is the hash of the body when it's sent.
+`setEtag($etag)` sets the `ETag` header: when the client sends a matching `If-None-Match`, the response becomes a 304 without body.
+Without argument the tag is the hash of the body.
 
 ```php
 $mf->get('/api/posts/{id:[0-9]+}', function (int $id, $database, $response) {
@@ -277,13 +272,12 @@ $mf->get('/api/posts/{id:[0-9]+}', function (int $id, $database, $response) {
 });
 ```
 
--   only GET and HEAD requests with a 2xx response are answered with a 304
--   `If-None-Match` lists and `*` are supported, tags are compared ignoring the `W/` prefix of weak tags (`setEtag($etag, true)`)
--   `etag()` returns the header value (with quotes), `null` when not set
+-   only GET and HEAD requests with a 2xx response become a 304
+-   `If-None-Match` lists and `*` work, and weak tags (`setEtag($etag, true)`) are compared without the `W/` prefix
+-   `etag()` returns the header value, `null` when not set
 
-`setLastModified($time)` sets the `Last-Modified` header (RFC 9110) with a timestamp, a date string or a `DateTimeInterface`, and `lastModified()` returns the timestamp.
-Without argument it uses the modification time of the file set by `file()`.
-Clients that send `If-Modified-Since` and no `If-None-Match` receive a 304 when the resource wasn't modified after that date, `isNotModified()` checks it too (a `If-None-Match` header always wins).
+`setLastModified($time)` sets `Last-Modified` from a timestamp, a date string or a `DateTimeInterface` (without argument, the modification time of the file set by `file()`), and `lastModified()` returns the timestamp.
+A client sending `If-Modified-Since` gets a 304 when nothing changed after that date, and `isNotModified()` checks it too (`If-None-Match` always wins).
 
 ```php
 $mf->get('/news/{id:[0-9]+}', function (int $id, $database, $response) {
@@ -296,8 +290,8 @@ $mf->get('/news/{id:[0-9]+}', function (int $id, $database, $response) {
 
 ### Preconditions on updates
 
-`If-Match` and `If-Unmodified-Since` make an update safe against lost updates (optimistic concurrency): the client sends the tag it read, and the update must fail when the resource changed meanwhile.
-Set the entity tag or the modification time of the **current** resource and ask `isPreconditionFailed()` before changing anything:
+`If-Match` and `If-Unmodified-Since` prevent lost updates: the client sends the tag it read, and the update must fail if the resource changed meanwhile.
+Set the tag or the time of the **current** resource and ask `isPreconditionFailed()` before changing anything:
 
 ```php
 $mf->put('/api/posts/{id:[0-9]+}', function (int $id, $request, $database, $response, $errors) {
@@ -314,15 +308,15 @@ $mf->put('/api/posts/{id:[0-9]+}', function (int $id, $request, $database, $resp
 });
 ```
 
--   `If-Match` uses the strong comparison: weak tags (`setEtag($etag, true)`) and a missing tag never match, `*` always passes
--   `If-Unmodified-Since` is checked when there's no `If-Match`
--   on the methods that change the resource, `If-None-Match` fails when it matches: `If-None-Match: *` fails whenever an entity tag is set, so set it only for resources that exist and the clients can create only new ones
--   invalid dates are ignored, and nothing is checked unless the entity tag or the modification time is set
+-   `If-Match` compares strongly: weak and missing tags never match, `*` always passes
+-   `If-Unmodified-Since` is checked only without `If-Match`
+-   `If-None-Match` fails when it matches on methods that change the resource: `If-None-Match: *` fails whenever a tag is set, so set it only for existing resources
+-   invalid dates are ignored, and nothing is checked unless a tag or a time is set
 
 ## Files and downloads
 
-`file($path)` sends a file the browser can show, `download($path, $name)` makes the browser save it (`$name` is the name of the file by default).
-The file is streamed by `send()`, it isn't loaded in memory.
+`file($path)` sends a file the browser can show, `download($path, $name)` makes it save the file (`$name` defaults to the file name).
+`send()` streams the file, which isn't loaded in memory.
 
 ```php
 $mf->get('/invoices/{id:[0-9]+}.pdf', function (int $id, $response) {
@@ -330,15 +324,14 @@ $mf->get('/invoices/{id:[0-9]+}.pdf', function (int $id, $response) {
 });
 ```
 
--   `Content-Type` is detected from the content (`fileinfo` extension) unless `$type` is given or the header is already set, `Content-Length` is set
--   `setEtag()` works with files: without argument the tag depends on path, size and modification time
--   `file()` and `download()` throw an `InvalidArgumentException` when the file isn't readable: check it first, and don't build the path from user input without validating it
+-   `Content-Type` is detected with the `fileinfo` extension unless you pass `$type` or set the header; `Content-Length` is set
+-   `setEtag()` without argument uses path, size and modification time
+-   an unreadable file throws `InvalidArgumentException`: check it first, and validate any path built from user input
 -   `setBody()`, `write()` and `json()` replace the file
--   `Range` requests are supported on demand, see below
 
 ### Partial downloads
 
-`acceptRanges()` lets the clients download a file in parts (RFC 9110 §14): downloads that can be resumed, and audio and video that can be sought.
+`acceptRanges()` lets clients download a file in parts (RFC 9110 §14): resumable downloads, and audio and video that can be sought.
 
 ```php
 $mf->get('/videos/{id:[0-9]+}.mp4', function (int $id, $response) {
@@ -346,19 +339,18 @@ $mf->get('/videos/{id:[0-9]+}.mp4', function (int $id, $response) {
 });
 ```
 
--   it sends `Accept-Ranges: bytes`; a request with a single range (`Range: bytes=0-1023`, `bytes=1024-`, `bytes=-500`) receives a `206` with the `Content-Range` header and only those bytes, read from the file in chunks
--   a range outside of the file receives a `416` with `Content-Range: bytes */size`
--   the whole file is sent when the request has more ranges, another unit or an invalid range, or when its `If-Range` header isn't the current entity tag (strong comparison) or modification time (use `setEtag()` or `setLastModified()`, without them `If-Range` requests receive the whole file)
--   HEAD requests, other statuses and the `304` responses are left as they are
--   `range()` returns the requested bytes (`[first, last]`), `null` for the whole file, `false` when not satisfiable
+-   a request with one range (`bytes=0-1023`, `bytes=1024-`, `bytes=-500`) gets a `206` with `Content-Range` and only those bytes
+-   a range outside the file gets a `416`
+-   the whole file is sent for multiple ranges, other units, invalid ranges, or when `If-Range` isn't the current tag or modification time (set one with `setEtag()` or `setLastModified()`)
+-   `range()` returns `[first, last]`, `null` for the whole file, `false` when not satisfiable
 
 ## Multiple routes
 
-When more routes match, their callbacks are invoked by priority (see [[Routing]]):
+When more routes match, their callbacks run by priority (see [[Routing]]):
 
--   the output of the callbacks is buffered until the end of the script, so a response can still set its status and headers
+-   the output is buffered until the end of the script, so a response can still set status and headers
 -   **the first returned response is sent and the next callbacks aren't invoked**
--   the output of a callback returning a response is prepended to the response body
+-   the output of a callback that returns a response goes before its body
 
 ```php
 $mf->get('/hello', function () {
@@ -376,7 +368,7 @@ $mf->get('/hello(.*)', function () {
 // Output: LoggedHello!
 ```
 
-Since the output is buffered, streaming large responses from a route isn't supported.
+Since the output is buffered, streaming large responses isn't supported.
 
 ## Details
 
@@ -385,12 +377,8 @@ Since the output is buffered, streaming large responses from a route isn't suppo
 
 ### Malformed JSON
 
-When the `Content-Type` is JSON but the body can't be decoded, `isMalformedJson()` is `true` (empty bodies aren't malformed) and:
-
--   `validate()` throws an exception with status code 400
--   `input()` throws it too when the [[Errors]] handling is enabled, it returns an empty array otherwise
-
-With the [[Errors]] handling enabled, the client receives a 400 response:
+When the `Content-Type` is JSON but the body can't be decoded, `isMalformedJson()` is `true` (empty bodies aren't malformed), `validate()` throws an exception with status 400, and so does `input()` when the [[Errors]] handling is enabled (it returns `[]` otherwise).
+The client receives:
 
 ```json
 {"error":{"status":400,"title":"Bad Request","message":"Malformed JSON body: Syntax error."}}

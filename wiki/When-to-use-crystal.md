@@ -1,38 +1,38 @@
 Crystal fits where installing and running a modern framework is hard or not worth it.
-See [[Comparison]] for how it compares with the other frameworks.
+See [[Comparison]] for the other frameworks.
 
 ## Good fits
 
--   **Free and shared hosting with only FTP**: no SSH, no Composer, no CLI. Crystal is one file to upload, see [InfinityFree](#infinityfree) and the [other hostings](#other-hostings) below.
--   **Hosting with a file (inode) limit**: one file instead of the thousands installed in `vendor/` by full-stack frameworks.
--   **Old PHP versions**: it runs on PHP 7.0 to 8.6, useful on legacy servers that can't be upgraded yet.
+-   **Free and shared hosting with only FTP**: no SSH, no Composer, no CLI. Crystal is one file to upload, see [InfinityFree](#infinityfree) and [other hostings](#other-hostings).
+-   **Hosting with a file (inode) limit**: one file instead of the thousands in `vendor/`.
+-   **Old PHP versions**: it runs on PHP 7.0 to 8.6, useful on legacy servers.
 -   **Small websites and prototypes**: landing pages, portfolios, contact forms, small blogs, admin panels, hackathons.
--   **Internal tools**: dashboards, small CRUD applications, webhook receivers on a server you control.
--   **Adding routes to an existing PHP application**: `require` one file in a legacy project, without restructuring it.
--   **Teaching**: the whole framework can be read in a single file, without build steps.
--   **Command line scripts**: callbacks can run in CLI mode (see [[CLI Usage]]).
+-   **Internal tools**: dashboards, small CRUD applications, webhook receivers.
+-   **Adding routes to an existing PHP application**: `require` one file, without restructuring.
+-   **Teaching**: the whole framework is one readable file, without build steps.
+-   **Command line scripts**: see [[CLI Usage]].
 
 ## Not a good fit
 
 -   **Large applications and teams**, where conventions, an ORM and a large ecosystem matter more than simplicity: use Laravel or Symfony.
--   **Heavy background processing**: the [[Queue]] and the [[Scheduler]] are simple (jobs in the database, a worker started by cron), without long-running workers, priorities or monitoring. They need cron or a command line: without them nothing runs in the background.
--   **PSR-7/PSR-15 based architectures**: use Slim or Mezzio.
+-   **Heavy background processing**: the [[Queue]] and the [[Scheduler]] are simple (jobs in the database, a worker started by cron), with no long-running workers, priorities or monitoring, and they need cron or a command line.
+-   **PSR-7/PSR-15 architectures**: use Slim or Mezzio.
 -   **Streaming responses** (large downloads, server-sent events): route output is buffered.
--   **High traffic APIs** needing persistent workers (Swoole, RoadRunner, FrankenPHP worker mode): crystal is designed for the classic one-process-per-request model.
+-   **High traffic APIs** with persistent workers (Swoole, RoadRunner, FrankenPHP worker mode): crystal is built for one process per request.
 
 ## InfinityFree
 
-[InfinityFree](https://www.infinityfree.com/) is a free hosting with PHP and MySQL, and some important limits.
-These are the ones reported by its documentation and staff in October 2026, check the current ones before relying on them:
+[InfinityFree](https://www.infinityfree.com/) is a free hosting with PHP and MySQL and some important limits.
+These are the ones reported by its documentation and staff in October 2026, so check the current ones:
 
 | Limit | Impact on crystal |
 | --- | --- |
 | No SSH, no Composer | none: upload `crystal.php` via FTP or the file manager |
-| No cron jobs, scripts can be started only by browser requests | the [[Scheduler]] and the [[Queue]] worker need cron: run maintenance during normal requests |
-| `mail()` isn't available, outgoing SMTP only on port 587 with STARTTLS | use the [[Mailer]] with an external SMTP provider and `tls` encryption |
+| No cron jobs | the [[Scheduler]] and the [[Queue]] worker need cron: run maintenance during normal requests |
+| No `mail()`, SMTP only on port 587 with STARTTLS | use the [[Mailer]] with an external SMTP provider and `tls` encryption |
 | A browser check (JavaScript and cookies) blocks non-browser clients | APIs for mobile apps, webhooks, `curl` and bearer tokens don't work; JSON requests from your own pages do |
-| Daily hits and inodes limits | a single file helps with the inodes |
-| No PHP version choice | crystal supports every PHP version from 7.0 |
+| Daily hits and inodes limits | a single file helps |
+| No PHP version choice | crystal supports every version from 7.0 |
 
 ### Setup
 
@@ -79,7 +79,7 @@ $mf->get('/', function () {
 });
 ```
 
-Keep the credentials out of the code with a `.env` file and the [[Configuration]] service, and deny access to it in `.htaccess`:
+Keep the credentials in a `.env` file (see [[Configuration]]) and deny access to it in `.htaccess`:
 
 ```apache
 <Files ".env">
@@ -89,10 +89,10 @@ Keep the credentials out of the code with a `.env` file and the [[Configuration]
 
 ### Services
 
--   **Cache**: APCu may not be enabled (check `phpinfo()`), use the `filename` or `database` drivers (see [[Cache]]).
--   **Sessions and authentication**: native file sessions work, so [[Authentication]] (with remember-me) and [[CSRF]] work as usual. Bearer tokens don't, because of the browser check.
--   **Mail**: configure the [[Mailer]] with SMTP, port 587 and `tls` encryption, using a provider like Gmail, Brevo or SMTP2GO.
--   **Migrations**: there's no CLI, run them from a protected route and remove it afterwards:
+-   **Cache**: APCu may be disabled (check `phpinfo()`): use the `filename` or `database` drivers (see [[Cache]]).
+-   **Sessions and authentication**: file sessions work, so [[Authentication]] (with remember-me) and [[CSRF]] work; bearer tokens don't, because of the browser check.
+-   **Mail**: use the [[Mailer]] with SMTP on port 587 and `tls`, with a provider like Gmail, Brevo or SMTP2GO.
+-   **Migrations**: without a CLI, run them from a protected route and remove it afterwards:
 
 ```php
 // the "admin" gate has to be defined, see Authentication
@@ -103,37 +103,26 @@ $mf->get('/migrate', $mf('middleware')->wrap(function ($migrations) {
 }, $mf('auth')->middleware('admin')));
 ```
 
--   **Scheduled tasks**: do light maintenance during normal requests (e.g. removing expired records after a login). Don't use external services to call your site periodically: InfinityFree considers it a way to bypass the missing cron jobs, and it can lead to a suspension.
+-   **Scheduled tasks**: do light maintenance during normal requests (like removing expired records after a login). Don't call your site periodically from external services: InfinityFree sees it as a way around the missing cron and may suspend you.
 
-### Sources
-
--   [Cron jobs disabled](https://forum.infinityfree.com/t/cron-job-feature-is-now-disabled/80495) and [restrictions on PHP](https://forum.infinityfree.com/t/restrictions-on-php/110456)
--   [Browser security system](https://forum.infinityfree.com/t/browser-security-system-features-and-limitations/49353) and [API access](https://forum.infinityfree.com/t/why-isnt-api-access-working-on-my-website/115198)
--   [Sending email with SMTP](https://forum.infinityfree.com/t/how-to-send-mail-from-free-infinity-hosting/68978)
+Sources: [cron jobs disabled](https://forum.infinityfree.com/t/cron-job-feature-is-now-disabled/80495), [restrictions on PHP](https://forum.infinityfree.com/t/restrictions-on-php/110456), [browser security system](https://forum.infinityfree.com/t/browser-security-system-features-and-limitations/49353), [API access](https://forum.infinityfree.com/t/why-isnt-api-access-working-on-my-website/115198), [sending email with SMTP](https://forum.infinityfree.com/t/how-to-send-mail-from-free-infinity-hosting/68978).
 
 ## Other hostings
 
-Crystal fits the hostings where Composer and SSH aren't available, or where the space and the files are limited.
-Details below are the ones reported in October 2026 by the providers or by their communities, check them before choosing one.
+Crystal fits hostings without Composer or SSH, or with limited space and files.
+Details are the ones reported in October 2026 by providers or their communities: check them before choosing.
 
 | Hosting | Type | Why crystal fits | Watch out for |
 | --- | --- | --- | --- |
-| [Byet.host](https://byet.host/), ProFreeHost, AeonFree and the other iFastNet free hostings | free | same platform of InfinityFree: no SSH, FTP upload | the same browser check of InfinityFree blocks API clients, so the [InfinityFree](#infinityfree) notes apply; cron and mail policies may differ |
-| [AwardSpace](https://www.awardspace.com/) | free | crystal runs on PHP 7.0 and newer, useful if the server still offers PHP 7 | PHP 8 isn't guaranteed on the free plan, PHP 5 isn't supported by crystal; 1 GB of space and one MySQL database |
-| [Freehostia](https://www.freehostia.com/) (Chocolate plan) | free | `crystal.php` (about 470 KB) fits the 2 MB per-file limit and the 250 MB of space | the MySQL database is limited to 10 MB |
-| [Altervista](https://www.altervista.org/) | free (Italian) | no Composer needed, the PHP version can be selected in the control panel (up to PHP 8.4 according to the forum) | the PHP core is customized by Altervista and SSH isn't advertised; check `phpinfo()` |
-| Entry-level shared hostings without SSH (like the basic Aruba Linux plans, where SSH is listed only in the advanced ones) | paid | no need to run Composer locally and upload thousands of files from `vendor/` | the PHP version and the extensions depend on the plan |
-| NAS (like Synology Web Station) and Raspberry Pi | self-hosted | one file in the web folder, PHP from the package manager (Synology recommends PHP 8.2 to 8.4) | the PHP extensions have to be enabled in the PHP profile; expose it to the Internet only behind HTTPS |
+| [Byet.host](https://byet.host/), ProFreeHost, AeonFree and other iFastNet hostings | free | same platform of InfinityFree: no SSH, FTP upload | the same browser check blocks API clients; cron and mail policies may differ |
+| [AwardSpace](https://www.awardspace.com/) | free | runs on PHP 7.0 and newer, useful if the server still offers PHP 7 | PHP 8 isn't guaranteed on the free plan; 1 GB of space and one MySQL database |
+| [Freehostia](https://www.freehostia.com/) (Chocolate plan) | free | `crystal.php` (about 470 KB) fits the 2 MB per-file limit and 250 MB of space | the MySQL database is limited to 10 MB |
+| [Altervista](https://www.altervista.org/) | free (Italian) | no Composer needed, PHP version selectable in the control panel (up to 8.4 per the forum) | customized PHP core, SSH not advertised; check `phpinfo()` |
+| Entry-level shared hostings without SSH (like the basic Aruba Linux plans) | paid | no need to upload thousands of files from `vendor/` | PHP version and extensions depend on the plan |
+| NAS (like Synology Web Station) and Raspberry Pi | self-hosted | one file in the web folder, PHP from the package manager (Synology recommends 8.2 to 8.4) | enable the PHP extensions in the profile; expose it to the Internet only behind HTTPS |
 
 000webhost, often suggested by older guides, was closed by Hostinger in 2024.
 
-On any limited hosting check the PHP version and the available extensions (`phpinfo()`), whether `mail()` and outgoing connections are allowed, the files limits and whether the requests of non-browser clients reach your site.
+On any limited hosting, check the PHP version and extensions (`phpinfo()`), whether `mail()` and outgoing connections are allowed, the file limits, and whether non-browser requests reach your site.
 
-### Sources
-
--   [Byet.host](https://byet.host/) and [the iFastNet browser check](https://forum.infinityfree.com/t/i-cant-create-apis-on-infinityfree-and-other-hostings-that-are-powered-by-ifastnet/76039)
--   [Free PHP hosting providers compared](https://www.websiteplanet.com/blog/best-free-php-hosting/) (AwardSpace, Freehostia)
--   [Altervista PHP versions](https://forum.it.altervista.org/i-servizi-di-altervista/295339-aggiornamento-php.html)
--   [Aruba hosting plans](https://www.punto-informatico.it/hosting-php-migliore/)
--   [Synology: end of PHP 8.1 support](https://www.synology.com/products/status/eol-php81)
--   [000webhost closes](https://www.hostinger.com/blog/000webhost-closes)
+Sources: [iFastNet browser check](https://forum.infinityfree.com/t/i-cant-create-apis-on-infinityfree-and-other-hostings-that-are-powered-by-ifastnet/76039), [free PHP hostings compared](https://www.websiteplanet.com/blog/best-free-php-hosting/), [Altervista PHP versions](https://forum.it.altervista.org/i-servizi-di-altervista/295339-aggiornamento-php.html), [Aruba plans](https://www.punto-informatico.it/hosting-php-migliore/), [Synology PHP 8.1 end of support](https://www.synology.com/products/status/eol-php81), [000webhost closes](https://www.hostinger.com/blog/000webhost-closes).

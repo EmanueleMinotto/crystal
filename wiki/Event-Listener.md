@@ -1,4 +1,4 @@
-The `listener` service, based on [PSR-14](https://www.php-fig.org/psr/psr-14/), decouples the parts of an application: a part dispatches an event, the other ones react to it.
+The `listener` service ([PSR-14](https://www.php-fig.org/psr/psr-14/)-based) decouples parts of an application: one dispatches an event, the others react.
 
 ```php
 class UserRegistered
@@ -36,12 +36,11 @@ $mf->post('/register', function ($request, $database, $listener) {
 });
 ```
 
-**Listeners must return the event**: the value returned by a listener is the event received by the next one, and the result of `dispatch()`.
+**Listeners must return the event**: it's what the next listener receives, and the result of `dispatch()`.
 
 ## Listeners
 
-Listeners receive 3 arguments: the event, its name and the listener service.
-They're invoked in the order they're added.
+Listeners receive the event, its name and the listener service, and run in the order they were added.
 
 ```php
 $listener = $mf('listener');
@@ -54,11 +53,11 @@ $listener->on('order:paid', function ($event, $name, $dispatcher) {
 $listener->off('order:paid'); // removes all the listeners of the event
 ```
 
-`$mf('listener')` always returns the same instance, so listeners can be added in one place and events dispatched from another one.
+`$mf('listener')` is always the same instance, so add listeners in one place and dispatch from another.
 
 ## Changing the event
 
-Listeners can change the event, for example to collect values from the other parts of the application:
+Listeners can change the event, for example to collect values from other parts:
 
 ```php
 class MenuBuild

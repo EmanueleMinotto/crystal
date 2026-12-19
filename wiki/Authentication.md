@@ -1,5 +1,5 @@
 The `auth` service logs users in with native [sessions](https://www.php.net/manual/en/book.session.php) and [password hashing](https://www.php.net/manual/en/book.password.php), protects routes and authorizes actions with gates.
-Users can be arrays or objects stored anywhere: only the user identifier is stored in the session.
+Users can be arrays or objects stored anywhere: only the user identifier goes in the session.
 
 ```php
 $mf('database')::setPdo(new PDO('sqlite:'.__DIR__.'/app.sqlite'));
@@ -18,13 +18,11 @@ $mf->get('/account', $mf('auth')->protect(function ($auth) {
 }));
 ```
 
-The [website with login](Cookbook-Website-With-Login) of the [[Cookbook]] is a complete example, with the forms and [[CSRF]] protection.
+The [website with login](Cookbook-Website-With-Login) of the [[Cookbook]] is a complete example, with forms and [[CSRF]] protection.
 
 ## Users
 
 ### From the database
-
-With the [[Database]] service configured, users are loaded from a table:
 
 ```php
 $auth = $mf('auth');
@@ -33,7 +31,7 @@ $auth->useDatabase('users', 'email');       // table and column used to log in
 $auth->setFields('uid', 'pass');            // when the columns aren't "id" and "password"
 ```
 
-Passwords are stored hashed:
+Store passwords hashed:
 
 ```php
 $mf('database')->create('users', [
@@ -42,17 +40,17 @@ $mf('database')->create('users', [
 ]);
 ```
 
-Hashes created with outdated options are updated automatically after a successful login.
+Outdated hashes are updated automatically after a successful login.
 
 ### From anywhere else
 
-Two callbacks load the users, they must return `null` when the user doesn't exist:
+Two callbacks load the users and return `null` when the user doesn't exist:
 
 ```php
 $mf('auth')->setProvider(
-    // used to load the user of the session
+    // the user of the session
     function ($id) { return find_user_by_id($id); },
-    // used by attempt() to find the user by email, username, ...
+    // used by attempt(): find the user by email, username, ...
     function ($email) { return find_user_by_email($email); }
 );
 
@@ -86,13 +84,13 @@ $mf->post('/logout', function ($auth, $response) {
 });
 ```
 
-The session identifier (and the [[CSRF]] token) is regenerated on login and logout to prevent session fixation.
-From the command line sessions aren't used: the user is kept in memory for the current execution.
+Login and logout regenerate the session identifier (and the [[CSRF]] token) to prevent session fixation.
+On the command line sessions aren't used: the user stays in memory for the execution.
 
 ## Protecting routes
 
-`protect()` wraps a route callback, invoked only for authenticated users.
-Guests receive an empty 401 response, or the response of the second callback:
+`protect()` wraps a callback that runs only for authenticated users.
+Guests get an empty 401, or the response of the second callback:
 
 ```php
 $auth = $mf('auth');
@@ -102,7 +100,7 @@ $mf->get('/api/me', $auth->protect(function ($auth) {
     return ['email' => $auth->user()['email']];
 }));
 
-// websites: guests are sent to the login page
+// websites: guests go to the login page
 $mf->get('/account', $auth->protect(function () {
     echo 'Your account';
 }, function () use ($mf) {
@@ -110,11 +108,9 @@ $mf->get('/account', $auth->protect(function () {
 }));
 ```
 
-Route parameters and injected services still work with protected routes.
-
 ### Login page
 
-`setLoginUrl()` sends the guests of the protected routes to the login page, instead of the 401 response, and `intended()` sends them back after the login:
+`setLoginUrl()` redirects the guests of protected routes to the login page instead of answering 401, and `intended()` sends them back after the login:
 
 ```php
 $auth->setLoginUrl('/login');
@@ -132,13 +128,13 @@ $mf->post('/login', function ($request, $auth) {
 });
 ```
 
--   it applies to `protect()` without its second callback and to `middleware()`
--   requests asking for JSON (`Accept` header or JSON body) and requests with a bearer token still receive a 401 response
--   only the URL of `GET` requests is stored, and `intended()` uses only paths of the website
+-   it applies to `protect()` without the second callback and to `middleware()`
+-   requests asking for JSON and requests with a bearer token still get a 401
+-   only `GET` requests are remembered, and `intended()` accepts only paths of your website
 
 ### Middleware
 
-With [[Middleware]], `$auth->middleware()` returns a 401 response for guests and `$auth->middleware('post:edit')` a 403 response when the gate denies, in this case the gate receives the current user and the request:
+With [[Middleware]], `$auth->middleware()` answers 401 to guests and `$auth->middleware('post:edit')` answers 403 when the gate denies; the gate receives the user and the request:
 
 ```php
 $auth->define('post:edit', function ($user, $request) use ($mf) {
@@ -152,7 +148,7 @@ $mf->get('/posts/{id:[0-9]+}/edit', $mf('middleware')->wrap(function (int $id) {
 }, $auth->middleware('post:edit')));
 ```
 
-A middleware sending the guests to the login page:
+A middleware that sends guests to the login page:
 
 ```php
 $loginRequired = function ($request, callable $next) use ($mf) {
@@ -167,8 +163,8 @@ $mf('router')->group('/account', function ($route) {
 
 ## Gates
 
-Gates are callbacks receiving the current user and the arguments passed to `can()`.
-Guests are never authorized, using an undefined gate throws an exception.
+A gate is a callback receiving the current user and the arguments of `can()`.
+Guests are never authorized, and an undefined gate throws an exception.
 
 ```php
 $auth->define('admin', function ($user) {
@@ -184,7 +180,7 @@ if ($auth->can('post:edit', $post)) {
 }
 ```
 
-`protect()` can check a gate too (third argument): the gate receives the arguments of the route callback and, if the user isn't authorized, the status code is 403.
+`protect()` can check a gate too (third argument), which receives the arguments of the route callback; the answer is 403 when it denies:
 
 ```php
 $auth->define('team:member', function ($user, $team) {
@@ -198,7 +194,7 @@ $mf->get('/teams/{team}', $auth->protect(function ($team) {
 
 ## Throttling
 
-Failed login attempts can be limited for each identifier and IP address, using the [[Cache]] service:
+Failed logins can be limited for each identifier and IP address, using the [[Cache]]:
 
 ```php
 $mf('cache')::setDriver('filename', __DIR__.'/cache');
@@ -218,12 +214,12 @@ $mf->post('/login', function ($request, $auth) {
 });
 ```
 
-While locked even valid credentials are refused, a successful login resets the attempts.
-To limit other requests, like the ones of an API, see [[Rate Limiting]].
+While locked, even valid credentials are refused; a successful login resets the count.
+For other requests, like an API, see [[Rate Limiting]].
 
 ## Remember me
 
-Users can be remembered after the session ends, using a cookie:
+A cookie keeps users logged in after the session ends:
 
 ```php
 $auth->rememberWithDatabase(); // table "crystal_remember_tokens", created on first use
@@ -232,10 +228,10 @@ $auth->attempt($email, $password, true); // true: remember the user
 $auth->login($user, true);
 ```
 
-The cookie contains a selector, used to find the token, and a validator, stored hashed: a leaked table can't be used to log in.
-Tokens are used once: when the user is logged in by the cookie, the token is replaced by a new one. Expired and invalid tokens are refused, logout removes the token of the current device.
+The cookie has a selector to find the token and a validator stored hashed, so a leaked table can't log anyone in.
+A token works once and is replaced after each use; expired and invalid tokens are refused, and logout removes the one of the current device.
 
-Using a different storage:
+A different storage:
 
 ```php
 $auth->setRememberProvider(
@@ -248,13 +244,13 @@ $auth->setRememberProvider(
 
 ## API tokens
 
-Requests with an `Authorization: Bearer <token>` header can be authenticated without sessions:
+Requests with an `Authorization: Bearer <token>` header are authenticated without sessions:
 
 ```php
 $token = $auth->generateToken(); // give it to the user once
 $hash = $auth->hashToken($token); // and store only the hash
 
-// with the database: the third argument is the column containing the hashed tokens
+// with the database: the third argument is the column with the hashed tokens
 $auth->useDatabase('users', 'email', 'api_token');
 
 // or with a callback
@@ -270,12 +266,12 @@ $auth->viaToken(); // true
 curl -H 'Authorization: Bearer 3f9c...' https://example.com/api/me
 ```
 
-When a request has a bearer token, the session and the remember-me cookie aren't used, even if the token is invalid.
+With a bearer token, the session and the remember-me cookie are ignored, even if the token is invalid.
 
 ## Two-factor authentication
 
-The codes of the authenticator apps (Google Authenticator, Authy, 1Password, ...) are time based one-time passwords, TOTP ([RFC 6238](https://www.rfc-editor.org/rfc/rfc6238)).
-The `auth` service generates the secret and verifies the codes, where to store the secret and when to ask for the code is up to the application: it's an extra step after `attempt()`.
+Authenticator apps (Google Authenticator, Authy, 1Password, ...) use time based one-time passwords, TOTP ([RFC 6238](https://www.rfc-editor.org/rfc/rfc6238)).
+The service generates the secret and verifies the codes; where to store the secret and when to ask for the code is up to you, as an extra step after `attempt()`.
 
 ```php
 // 1. the user enables it: a new secret, stored (in a "totp_secret" column) and shown as a QR code
@@ -288,8 +284,8 @@ if ($auth->verifyTotp($secret, $request->input('code', ''))) {
 }
 ```
 
-`$uri` is the content of a QR code, made by a library or a service: the secret can be typed in the app too (`$secret` is Base32, the apps ignore spaces and case).
-Don't send the address to a QR code service you don't control, it contains the secret.
+`$uri` is the content of a QR code, made by a library or a service; users can also type the secret (Base32) in the app.
+Don't send the URI to a QR code service you don't control: it contains the secret.
 
 At the login, keep the user logged out until the code is valid:
 
@@ -312,22 +308,22 @@ $mf->post('/login/code', function ($request, $response, $auth, $session, $databa
 });
 ```
 
--   `verifyTotp($secret, $code, $options, &$step)` accepts the code of the current 30 seconds period and the ones of the previous and next periods (`window`), to tolerate clocks that aren't synchronized; `step` receives the period of the accepted code and the `after` option refuses the codes of that step and the previous ones
--   the other options (`time`, `digits`, `period`, `algorithm`) are the ones of `totp($secret, $options)`, which returns the current code: the apps support only the defaults (6 digits, 30 seconds, SHA-1), so change them only when you know the apps of your users
+-   `verifyTotp($secret, $code, $options, &$step)` accepts the code of the current 30 seconds period and of the previous and next ones (`window`), for clocks out of sync; `step` receives the period of the accepted code, and `after` refuses that step and the previous ones
+-   the other options (`time`, `digits`, `period`, `algorithm`) are those of `totp($secret, $options)`, which returns the current code; apps support only the defaults (6 digits, 30 seconds, SHA-1)
 -   `hotp($secret, $counter)` is the counter based variant ([RFC 4226](https://www.rfc-editor.org/rfc/rfc4226))
--   invalid secrets or algorithms throw an `InvalidArgumentException`
--   limit the attempts: a code has only a million values (see [[Rate Limiting]]), and give the users recovery codes (random tokens, stored hashed with `hashToken()`) for when they lose the phone
+-   invalid secrets or algorithms throw `InvalidArgumentException`
+-   a code has only a million values: limit the attempts (see [[Rate Limiting]]) and give users recovery codes (random tokens, stored with `hashToken()`) for when they lose the phone
 
 ## Events
 
-When the [[Event Listener]] is available, these events are dispatched:
+With the [[Event Listener]], the service dispatches:
 
-| Event          | Properties                                   |
-| -------------- | -------------------------------------------- |
-| `auth:login`   | `$event->user` (remember-me logins too)      |
-| `auth:logout`  | `$event->user`                               |
-| `auth:failed`  | `$event->identifier` (used in `attempt`)     |
-| `auth:lockout` | `$event->identifier` (used in `attempt`)     |
+| Event | Properties |
+| --- | --- |
+| `auth:login` | `$event->user` (remember-me logins too) |
+| `auth:logout` | `$event->user` |
+| `auth:failed` | `$event->identifier` (used in `attempt`) |
+| `auth:lockout` | `$event->identifier` (used in `attempt`) |
 
 ```php
 $mf('listener')->on('auth:failed', function ($event) use ($mf) {
