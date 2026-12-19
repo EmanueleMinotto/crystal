@@ -4,7 +4,7 @@ A PHP (7.0+) microframework in a single file, with **no external dependencies**:
 
 ## Installation
 
-Download [`crystal.php`](https://raw.githubusercontent.com/EmanueleMinotto/crystal/master/crystal.php), put it next to your `index.php` and send every request to `index.php` ([webserver configuration](https://github.com/EmanueleMinotto/crystal/wiki/Webserver-Configuration)).
+Download [`crystal.php`](https://raw.githubusercontent.com/EmanueleMinotto/crystal/master/crystal.php), or the minified [`crystal.min.php`](https://raw.githubusercontent.com/EmanueleMinotto/crystal/master/crystal.min.php), put it next to your `index.php` and send every request to `index.php` ([webserver configuration](https://github.com/EmanueleMinotto/crystal/wiki/Webserver-Configuration)).
 
 ```php
 <?php

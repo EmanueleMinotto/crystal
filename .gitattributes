@@ -6,6 +6,7 @@
 /.gitattributes              export-ignore
 /.github                     export-ignore
 /.gitignore                  export-ignore
+/codecov.yml                 export-ignore
 /composer.json               export-ignore
 /phpstan.neon                export-ignore
 /site                        export-ignore
@@ -13,5 +14,6 @@
 /tests                       export-ignore
 /wiki                        export-ignore
 
-# crystal.php is built from the src directory: its diff is hidden in the pull requests
+# crystal.php and crystal.min.php are built from the src directory: its diff is hidden in the pull requests
 /crystal.php                 linguist-generated=true
+/crystal.min.php             linguist-generated=true
