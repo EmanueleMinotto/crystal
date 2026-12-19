@@ -107,7 +107,7 @@ See [[Authentication]], [[CSRF]] and [[Rate Limiting]].
 
 ## HTTP middlewares
 
-The `http` service has six middlewares for the HTTP side of an application:
+The `http` service has seven middlewares for the HTTP side of an application:
 
 `index.php`:
 
@@ -219,6 +219,27 @@ $mf->get('/', $mf('middleware')->wrap(function ($logger) {
     $logger->info('Home viewed'); // context: request_id and trace_id
 }, $http->tracing()));
 ```
+
+### `deprecated($options = [])`
+
+Announces that a route, or a group of routes like an old version of an API, is deprecated and will be removed, so the clients and the monitoring tools can warn their developers:
+
+```php
+$mf('router')->group('/api/v1', function ($route) {
+    $route->get('/users', $listUsers);
+}, [$http->deprecated([
+    'since' => '2026-06-01',
+    'sunset' => '2027-06-01',
+    'link' => 'https://example.com/docs/migrate-to-v2',
+    'successor' => 'https://example.com/api/v2',
+])]);
+```
+
+The responses have the `Deprecation: @1780272000` header ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745), the Unix time it was deprecated), `Sunset: Tue, 01 Jun 2027 00:00:00 GMT` ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594)) and a `Link` header with the `deprecation`, `successor-version` and `sunset` relations; the links of the callback are kept.
+
+-   dates are timestamps, `DateTimeInterface` objects or strings (`strtotime()`): an invalid one throws an `InvalidArgumentException`, and `since` is now when missing
+-   `sunset`, `link` and `successor` are optional
+-   with `'gone' => true` the route answers `410 Gone` (without invoking the callback) after the sunset date
 
 ### `cache($seconds = 0, $public = true, $etag = true)`
 
