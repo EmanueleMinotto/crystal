@@ -201,19 +201,18 @@ $deps['client'] = new class () {
             'max_redirects' => max(1, $redirects),
         ]]);
 
-        $content = @file_get_contents($url, false, $context);
+        // the headers are read from the stream: `$http_response_header` is deprecated since PHP 8.5
+        $stream = @fopen($url, 'r', false, $context);
 
-        // the variable is deprecated since PHP 8.5, its name can't be written
-        $local = get_defined_vars();
-        $received = function_exists('http_get_last_response_headers')
-            ? (array) http_get_last_response_headers()
-            : (array) ($local['http_response_header'] ?? []);
-
-        if (false === $content && empty($received)) {
+        if (false === $stream) {
             $error = error_get_last();
 
             throw new RuntimeException('Request failed: '.($error['message'] ?? 'unknown error'));
         }
+
+        $content = stream_get_contents($stream);
+        $received = (array) (stream_get_meta_data($stream)['wrapper_data'] ?? []);
+        fclose($stream);
 
         return $this->response(0, $received, (string) $content);
     }
