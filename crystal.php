@@ -5411,15 +5411,25 @@ return new class () {
              * Counters are shared by the routes using the same key: by default the
              * IP address, the callback receives the request and returns the key.
              *
+             * The `X-RateLimit-Limit` and `X-RateLimit-Remaining` headers are sent; the `headers` option
+             * chooses them: `legacy` for the ones above (default) and `standard` for the `RateLimit` and
+             * `RateLimit-Policy` fields of the IETF draft "RateLimit header fields for HTTP"
+             * (`"name";a=available;w=seconds` and `"name";q=quota;w=window`). The `name` option is the
+             * identifier of the policy in the standard fields (default `default`).
+             *
              * @param int           $max     Requests allowed in the window
              * @param int           $seconds Duration of the window
              * @param callable|null $key     Callback returning the key of the request
+             * @param array         $options `headers` (list of `legacy` and `standard`) and `name`
              *
              * @return callable
              */
-            public function middleware(int $max = 60, int $seconds = 60, $key = null)
+            public function middleware(int $max = 60, int $seconds = 60, $key = null, array $options = [])
             {
-                return function ($request, callable $next) use ($max, $seconds, $key) {
+                $formats = array_map('strtolower', (array) ($options['headers'] ?? ['legacy']));
+                $name = (string) ($options['name'] ?? 'default');
+
+                return function ($request, callable $next) use ($max, $seconds, $key, $formats, $name) {
                     $key = is_null($key) ? (string) $request->ip() : (string) call_user_func($key, $request);
 
                     if (!$this->attempt($key, $max, $seconds)) {
@@ -5432,16 +5442,43 @@ return new class () {
                             $response = $this->service('response')->setStatus(429)->setBody('Too Many Requests');
                         }
 
-                        return $response
-                            ->setHeader('Retry-After', (string) $retry)
-                            ->setHeader('X-RateLimit-Limit', (string) $max)
-                            ->setHeader('X-RateLimit-Remaining', '0');
+                        return $this->headers($response->setHeader('Retry-After', (string) $retry), $formats, $name, $max, $seconds, 0, $retry);
                     }
 
-                    return $next()
-                        ->setHeader('X-RateLimit-Limit', (string) $max)
-                        ->setHeader('X-RateLimit-Remaining', (string) $this->remaining($key, $max));
+                    return $this->headers($next(), $formats, $name, $max, $seconds, $this->remaining($key, $max), $this->availableIn($key));
                 };
+            }
+
+            /**
+             * Rate limit headers of a response.
+             *
+             * @param object   $response
+             * @param string[] $formats   `legacy` and `standard`
+             * @param string   $name      Identifier of the policy
+             * @param int      $max       Requests allowed in the window
+             * @param int      $seconds   Duration of the window
+             * @param int      $remaining Requests still allowed
+             * @param int      $reset     Seconds before the window ends
+             *
+             * @return object
+             */
+            private function headers($response, array $formats, string $name, int $max, int $seconds, int $remaining, int $reset)
+            {
+                if (in_array('legacy', $formats, true)) {
+                    $response
+                        ->setHeader('X-RateLimit-Limit', (string) $max)
+                        ->setHeader('X-RateLimit-Remaining', (string) $remaining);
+                }
+
+                if (in_array('standard', $formats, true)) {
+                    $policy = '"'.addcslashes($name, '"\\').'"';
+
+                    $response
+                        ->setHeader('RateLimit-Policy', sprintf('%s;q=%d;w=%d', $policy, $max, max(1, $seconds)))
+                        ->setHeader('RateLimit', sprintf('%s;a=%d;w=%d', $policy, $remaining, $reset));
+                }
+
+                return $response;
             }
 
             /**
