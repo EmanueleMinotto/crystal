@@ -2,7 +2,7 @@
 
 /**
  * Middlewares for the HTTP side of an application: maintenance mode,
- * gzip compression, HTTP caching, security headers, idempotent requests and request tracing.
+ * gzip compression, HTTP caching, security headers, idempotent requests, request tracing and deprecated routes.
  *
  * They're used like the other middlewares (see the middleware service):
  *
@@ -387,6 +387,85 @@ $deps['http'] = new class ($deps) {
 
             return is_null($response->header('X-Request-Id')) ? $response->setHeader('X-Request-Id', $id) : $response;
         };
+    }
+
+    /**
+     * Middleware announcing that a route (or a group of routes, like an old version of an API) is
+     * deprecated and will be removed: clients and monitoring tools can read the `Deprecation` header
+     * (RFC 9745, the date it was deprecated as `@timestamp`), the `Sunset` header (RFC 8594, the date it stops
+     * working) and the `Link` header with the `deprecation` (documentation), `successor-version` and `sunset` relations.
+     *
+     * Options (dates are timestamps, `DateTimeInterface` objects or strings like `2027-01-31`):
+     *
+     *   since     date           when it was deprecated (default now, so the `Deprecation` header is always sent)
+     *   sunset    date           when it will be removed
+     *   link      string         address of the documentation or the migration guide
+     *   successor string         address of the replacement
+     *   gone      bool           answer 410 after the sunset date (default false)
+     *
+     * @param array $options See above
+     *
+     * @return callable
+     *
+     * @throws InvalidArgumentException When a date isn't valid
+     */
+    public function deprecated(array $options = [])
+    {
+        $since = $this->timestamp($options['since'] ?? time());
+        $sunset = isset($options['sunset']) ? $this->timestamp($options['sunset']) : null;
+
+        return function ($request, callable $next) use ($options, $since, $sunset) {
+            $response = !empty($options['gone']) && !is_null($sunset) && time() >= $sunset
+                ? $this->error(410, 'Gone')
+                : $next();
+
+            $links = [];
+
+            foreach (['link' => 'deprecation', 'successor' => 'successor-version'] as $option => $relation) {
+                if (!empty($options[$option]) && !preg_match('/[<>"\x00-\x1f\x7f]/', $options[$option])) {
+                    $links[] = '<'.$options[$option].'>; rel="'.$relation.'"';
+                }
+            }
+
+            if (!is_null($sunset) && !empty($options['link']) && !preg_match('/[<>"\x00-\x1f\x7f]/', $options['link'])) {
+                $links[] = '<'.$options['link'].'>; rel="sunset"';
+            }
+
+            $response->setHeader('Deprecation', '@'.$since);
+
+            if (!is_null($sunset)) {
+                $response->setHeader('Sunset', gmdate('D, d M Y H:i:s', $sunset).' GMT');
+            }
+
+            if (!empty($links)) {
+                $current = (string) $response->header('Link');
+                $response->setHeader('Link', ('' === $current ? '' : $current.', ').implode(', ', $links));
+            }
+
+            return $response;
+        };
+    }
+
+    /**
+     * Timestamp of a date.
+     *
+     * @param int|string|\DateTimeInterface $time
+     *
+     * @throws InvalidArgumentException When it's not a date
+     */
+    private function timestamp($time): int
+    {
+        if ($time instanceof \DateTimeInterface) {
+            return $time->getTimestamp();
+        }
+
+        $timestamp = is_int($time) ? $time : (is_string($time) ? strtotime($time) : false);
+
+        if (false === $timestamp || $timestamp < 0) {
+            throw new InvalidArgumentException('Dates must be timestamps, DateTimeInterface objects or strings like "2027-01-31".');
+        }
+
+        return $timestamp;
     }
 
     /**
