@@ -230,7 +230,7 @@ $deps['client'] = new class () {
         foreach ($raw as $line) {
             $line = trim($line);
 
-            if (0 === stripos($line, 'HTTP/')) {
+            if (0 === strncasecmp($line, 'HTTP/', 5)) {
                 // a new response, after a redirect
                 $headers = [];
                 $status = preg_match('~^HTTP/\S+\s+(\d{3})~i', $line, $match) && ($status < 1 || !function_exists('curl_init')) ? (int) $match[1] : $status;
