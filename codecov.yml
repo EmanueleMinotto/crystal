@@ -1,0 +1,3 @@
+# crystal.min.php is generated from crystal.php, which is the file measured by the tests
+ignore:
+    - "crystal.min.php"

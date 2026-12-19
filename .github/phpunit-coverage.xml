@@ -6,6 +6,7 @@
             <directory suffix=".phpt">../tests</directory>
         </testsuite>
     </testsuites>
+    <!-- crystal.min.php is not included on purpose: it is generated from crystal.php -->
     <source>
         <include>
             <file>../crystal.php</file>
