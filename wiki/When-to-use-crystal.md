@@ -7,7 +7,7 @@ See [[Comparison]] for how it compares with the other frameworks.
 -   **Hosting with a file (inode) limit**: one file instead of the thousands installed in `vendor/` by full-stack frameworks.
 -   **Old PHP versions**: it runs on PHP 7.0 to 8.6, useful on legacy servers that can't be upgraded yet.
 -   **Small websites and prototypes**: landing pages, portfolios, contact forms, small blogs, admin panels, hackathons.
--   **Internal tools**: dashboards, small CRUD applications, webhooks receivers on a server you control.
+-   **Internal tools**: dashboards, small CRUD applications, webhook receivers on a server you control.
 -   **Adding routes to an existing PHP application**: `require` one file in a legacy project, without restructuring it.
 -   **Teaching**: the whole framework can be read in a single file, without build steps.
 -   **Command line scripts**: callbacks can run in CLI mode (see [[CLI Usage]]).
