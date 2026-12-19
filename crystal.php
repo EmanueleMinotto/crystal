@@ -6893,6 +6893,13 @@ return new class () {
                 private $body = '';
 
                 /**
+                 * Path of the file sent instead of the body, see `file()`.
+                 *
+                 * @var string|null
+                 */
+                private $file;
+
+                /**
                  * @param array $deps Dynamic set of dependencies.
                  */
                 public function __construct(array &$deps = [])
@@ -6992,6 +6999,7 @@ return new class () {
                 public function setBody(string $body)
                 {
                     $this->body = $body;
+                    $this->file = null;
 
                     return $this;
                 }
@@ -7002,6 +7010,7 @@ return new class () {
                 public function write(string $content)
                 {
                     $this->body .= $content;
+                    $this->file = null;
 
                     return $this;
                 }
@@ -7102,7 +7111,14 @@ return new class () {
                         return null;
                     }
 
-                    $etag = true === $this->etag ? sha1($this->body) : $this->etag;
+                    if (true === $this->etag) {
+                        // files aren't read: their path, size and modification time identify them
+                        $etag = is_null($this->file)
+                            ? sha1($this->body)
+                            : sha1($this->file.filesize($this->file).filemtime($this->file));
+                    } else {
+                        $etag = $this->etag;
+                    }
 
                     return ($this->weak ? 'W/' : '').'"'.str_replace('"', '', $etag).'"';
                 }
@@ -7139,6 +7155,61 @@ return new class () {
                 }
 
                 /**
+                 * Send a file, shown by the browser when it can.
+                 *
+                 * The file is streamed by `send()`, not loaded in memory. It replaces the body,
+                 * `Content-Type` and `Content-Length` headers are set (unless already set) and
+                 * `setEtag()` works with files too.
+                 *
+                 * @param string $path Path of a readable file
+                 * @param string $type Media type, detected from the content when empty
+                 *
+                 * @throws InvalidArgumentException When the file isn't readable
+                 */
+                public function file(string $path, string $type = '')
+                {
+                    if (!is_file($path) || !is_readable($path)) {
+                        throw new InvalidArgumentException('Unable to read the file: '.$path);
+                    }
+
+                    if ('' === $type) {
+                        $type = function_exists('mime_content_type') ? (string) @mime_content_type($path) : '';
+                    }
+
+                    $this->file = $path;
+                    $this->body = '';
+
+                    if (is_null($this->header('Content-Type'))) {
+                        $this->setHeader('Content-Type', '' !== $type ? $type : 'application/octet-stream');
+                    }
+
+                    return $this->setHeader('Content-Length', (string) filesize($path));
+                }
+
+                /**
+                 * Send a file as an attachment: the browser saves it with the given name.
+                 *
+                 * @param string $path Path of a readable file
+                 * @param string $name Name of the saved file, the one of the file when empty
+                 * @param string $type Media type, detected from the content when empty
+                 *
+                 * @throws InvalidArgumentException When the file isn't readable
+                 */
+                public function download(string $path, string $name = '', string $type = '')
+                {
+                    $this->file($path, $type);
+
+                    // control characters and quotes can't be part of the header
+                    $name = trim(preg_replace('/[\x00-\x1f\x7f"\\\\\/]+/', '_', '' !== $name ? $name : basename($path)));
+                    $ascii = preg_replace('/[^\x20-\x7e]/', '_', $name);
+
+                    return $this->setHeader(
+                        'Content-Disposition',
+                        'attachment; filename="'.$ascii.'"; filename*=UTF-8\'\''.rawurlencode($name)
+                    );
+                }
+
+                /**
                  * Redirect to another URL.
                  */
                 public function redirect(string $url, int $status = 302)
@@ -7161,6 +7232,7 @@ return new class () {
                             // headers describing the body aren't sent
                             $this->status = 304;
                             $this->body = '';
+                            $this->file = null;
                             $this->removeHeader('Content-Type')->removeHeader('Content-Length');
                         }
                     }
@@ -7182,7 +7254,11 @@ return new class () {
                         }
                     }
 
-                    echo $this->body;
+                    if (is_null($this->file)) {
+                        echo $this->body;
+                    } elseif ('HEAD' !== strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET')) {
+                        readfile($this->file);
+                    }
                 }
             };
         };
