@@ -2552,6 +2552,7 @@ return new class () {
              * - retries: other attempts after a connection error or a 429, 502, 503 or 504 status, 0 by default.
              *   They repeat the whole request: use them with idempotent requests
              * - retry_delay: milliseconds before the first retry, doubled on each one, 200 by default
+             * - curl: false to use PHP streams even when the `curl` extension is available
              *
              * @param string $method  HTTP method
              * @param string $url     Absolute URL, `http` or `https`
@@ -2564,8 +2565,8 @@ return new class () {
              */
             public function request(string $method, string $url, array $options = [])
             {
-                $options += ['timeout' => 10, 'redirects' => 5, 'retries' => 0, 'retry_delay' => 200];
-                $unknown = array_diff(array_keys($options), ['query', 'headers', 'json', 'form', 'body', 'bearer', 'timeout', 'redirects', 'retries', 'retry_delay']);
+                $options += ['timeout' => 10, 'redirects' => 5, 'retries' => 0, 'retry_delay' => 200, 'curl' => true];
+                $unknown = array_diff(array_keys($options), ['query', 'headers', 'json', 'form', 'body', 'bearer', 'timeout', 'redirects', 'retries', 'retry_delay', 'curl']);
 
                 if ($unknown) {
                     throw new InvalidArgumentException('Unknown option: '.implode(', ', $unknown));
@@ -2616,7 +2617,7 @@ return new class () {
 
                 for ($attempt = 1; ; $attempt++) {
                     try {
-                        $response = $this->send($method, $url, $lines, $body, max(1, (int) $options['timeout']), max(0, (int) $options['redirects']));
+                        $response = $this->send($method, $url, $lines, $body, max(1, (int) $options['timeout']), max(0, (int) $options['redirects']), (bool) $options['curl']);
                     } catch (RuntimeException $e) {
                         if ($attempt >= $attempts) {
                             throw $e;
@@ -2664,11 +2665,11 @@ return new class () {
              *
              * @param string[] $lines Header lines
              */
-            private function send(string $method, string $url, array $lines, string $body, int $timeout, int $redirects)
+            private function send(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, bool $useCurl)
             {
                 $raw = [];
 
-                if (function_exists('curl_init')) {
+                if ($useCurl && function_exists('curl_init')) {
                     $curl = curl_init($url);
                     curl_setopt_array($curl, [
                         CURLOPT_CUSTOMREQUEST => $method,

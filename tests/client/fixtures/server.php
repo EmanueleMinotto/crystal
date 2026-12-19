@@ -18,7 +18,7 @@ if ('/status' === $path) {
 
 if ('/flaky' === $path) {
     // fails twice, then works
-    $file = sys_get_temp_dir().'/crystal-client-flaky-'.getmypid();
+    $file = sys_get_temp_dir().'/crystal-client-flaky-'.getmypid().'-'.preg_replace('/\W/', '', $_GET['id'] ?? '');
     $count = (int) @file_get_contents($file) + 1;
     file_put_contents($file, $count);
     http_response_code($count < 3 ? 503 : 200);

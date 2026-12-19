@@ -39,6 +39,7 @@ $client->put('https://example.com/file', ['body' => $content, 'headers' => ['Con
 | `redirects` | maximum redirects followed, `5` by default, `0` to follow none |
 | `retries` | other attempts after a connection error or a 429, 502, 503 or 504 status, `0` by default |
 | `retry_delay` | milliseconds before the first retry, doubled on each one, `200` by default |
+| `curl` | `false` to use PHP streams even when the `curl` extension is available |
 
 Unknown options, invalid headers and URLs that aren't absolute `http` or `https` ones throw an `InvalidArgumentException`.
 
