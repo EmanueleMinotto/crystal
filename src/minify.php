@@ -199,6 +199,7 @@ $min = php_strip_whitespace(__DIR__.'/../crystal.php');
 
 if (substr($min, 0, 5) !== '<?php') {
     fwrite(STDERR, "Unable to minify crystal.php\n");
+
     exit(1);
 }
 
@@ -212,6 +213,7 @@ unlink($file);
 
 if (false === strpos($check, 'No syntax errors')) {
     fwrite(STDERR, "The minified crystal.php has syntax errors:\n$check");
+
     exit(1);
 }
 
