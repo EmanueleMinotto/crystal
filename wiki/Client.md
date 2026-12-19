@@ -1,5 +1,4 @@
-The `client` service sends HTTP requests to other servers: APIs, webhooks...
-It uses the `curl` extension when available, PHP streams otherwise (they need `allow_url_fopen`). No dependencies to install.
+The `client` service sends HTTP requests to other servers (APIs, webhooks, ...) with the `curl` extension when available, otherwise PHP streams (`allow_url_fopen`).
 
 ```php
 $mf->get('/weather/{city}', function ($city, $client, $response) {
@@ -41,7 +40,7 @@ $client->put('https://example.com/file', ['body' => $content, 'headers' => ['Con
 | `retry_delay` | milliseconds before the first retry, doubled on each one, `200` by default |
 | `curl` | `false` to use PHP streams even when the `curl` extension is available |
 
-Unknown options, invalid headers and URLs that aren't absolute `http` or `https` ones throw an `InvalidArgumentException`.
+Unknown options, invalid headers and URLs that aren't absolute `http` or `https` throw `InvalidArgumentException`.
 
 ## Responses
 
@@ -52,12 +51,11 @@ Unknown options, invalid headers and URLs that aren't absolute `http` or `https`
 | `body()` | the body as a string |
 | `json()` | the decoded JSON body, `null` when it isn't valid JSON |
 
-Error statuses (4xx and 5xx) aren't exceptions, check `ok()`.
-When the server can't be reached (or the timeout expires) a `RuntimeException` is thrown.
+4xx and 5xx statuses aren't exceptions: check `ok()`. An unreachable server or a timeout throws `RuntimeException`.
 
 ## Security
 
 -   the certificates of HTTPS servers are verified
 -   only `http` and `https` are allowed, also in redirects
--   don't build the URL from the input of a user without checking it: the server would make requests where the visitor wants (SSRF), for example to your internal network
+-   don't build the URL from user input without checking it, or visitors can make your server request anything, like your internal network (SSRF)
 -   retries repeat the whole request, use them with idempotent requests (GET, PUT, DELETE)

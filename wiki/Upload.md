@@ -1,5 +1,5 @@
-The `upload` service checks the files sent by a form and stores them with a name chosen by the server.
-The name, the type and the size sent by the client can't be trusted: the service reads the size and the type from the file itself.
+The `upload` service checks the files sent by a form and stores them with a server-chosen name.
+It doesn't trust the name, type and size sent by the client: it reads size and type from the file.
 
 ## Storing a file
 
@@ -43,24 +43,23 @@ It returns the stored file:
 | `type` | the type detected from the content, like `image/png` (`null` without the `fileinfo` extension) |
 | `size` | the size in bytes |
 
-The directory is created when it doesn't exist.
-Save `name` (and `original` if you need it) in the [[Database]]: the random name never collides and can't overwrite a file.
+The directory is created if missing. Save `name` (and `original` if needed) in the [[Database]]: the random name doesn't collide and can't overwrite a file.
 
 ## Options
 
 | Option | Description |
 | --- | --- |
 | `max_size` | maximum size in bytes, 2 MB by default (PHP has its own limits too: `upload_max_filesize` and `post_max_size`) |
-| `types` | allowed types, detected from the content: `image/png`, or `image/*` for every image. Any type by default |
-| `extensions` | allowed extensions of the name sent by the client, like `['csv']`. Any by default |
+| `types` | allowed types, detected from the content: `image/png`, or `image/*` for every image; any by default |
+| `extensions` | allowed extensions of the client's file name, like `['csv']`; any by default |
 
-Unknown options throw an `InvalidArgumentException`.
-The type is checked on the content, so a PHP script renamed to `photo.png` isn't an image.
-Without the `fileinfo` extension the type can't be detected and the `types` option refuses every file.
+Unknown options throw `InvalidArgumentException`.
+The type comes from the content, so a PHP script renamed to `photo.png` isn't an image.
+Without the `fileinfo` extension the type can't be detected and `types` refuses every file.
 
 ## Errors
 
-A refused file throws an exception with a `getStatusCode()` method, so the [[Errors]] service answers with the status and the message:
+A refused file throws an exception with `getStatusCode()`, so [[Errors]] answers with its status and message:
 
 | Status | When |
 | --- | --- |
@@ -69,7 +68,7 @@ A refused file throws an exception with a `getStatusCode()` method, so the [[Err
 | `415` | the type or the extension isn't allowed |
 | `500` | the server can't receive or store the file (missing temporary directory, directory not writable) |
 
-To show the error in a form instead, use `check()`: it takes the same arguments (without the directory) and returns the message, or `null` when the file is valid.
+To show the error in a form, use `check()`: same arguments (without the directory), returns the message or `null`.
 
 ```php
 $error = $mf('upload')->check($request->file('avatar'), ['types' => ['image/*']]);
@@ -81,8 +80,8 @@ if (!is_null($error)) {
 
 ## Security
 
--   the stored name is random and its extension comes from the detected type (or from the client name for the types it doesn't know): a client can't choose where or how the file is stored
--   the extensions of the files a server runs (`php`, `phtml`, `phar`, `cgi`, `sh`, `exe`, `htaccess` and others) are always refused, in every part of the name: `shell.php.jpg` is refused too
--   store the files **outside the document root** when they're private, or in a directory where the server doesn't run scripts, and send them with a route (see the download example in [[Request Response]])
--   don't trust `original` in paths or HTML: escape it
--   the file is moved with `move_uploaded_file()`, so a path sent by the client can't point to another file; only the command line (where there are no uploads, like in the tests) moves a plain file
+-   the stored name is random and its extension comes from the detected type (or the client name for unknown types), so clients can't choose where or how a file is stored
+-   executable extensions (`php`, `phtml`, `phar`, `cgi`, `sh`, `exe`, `htaccess` and others) are always refused in any part of the name: `shell.php.jpg` too
+-   store private files **outside the document root**, or where the server runs no scripts, and send them with a route (see [[Request Response]])
+-   never trust `original` in paths or HTML: escape it
+-   files move with `move_uploaded_file()`, so a client path can't point to another file (only the command line, as in tests, moves a plain file)

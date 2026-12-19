@@ -20,13 +20,12 @@ $mf->get('/hello/{name}', function ($name, $template) {
 // <p>Hello Alice!</p>
 ```
 
-`render($file, $data)` returns the output as a string: the keys of `$data` are the variables of the template, and `$this` is the template service.
-Files are found by their path, or in the directories of the [`include_path`](https://www.php.net/manual/en/ini.core.php#ini.include-path).
+`render($file, $data)` returns the output as a string: the keys of `$data` are the template variables, and `$this` is the template service.
+Files are found by path or in the [`include_path`](https://www.php.net/manual/en/ini.core.php#ini.include-path).
 
 ## Directory and shared data
 
-`setDirectory()` finds the templates with a relative path in a directory, the `.html.php` extension can be omitted.
-`share()` makes values available in every template:
+`setDirectory()` resolves relative paths in a directory (and the `.html.php` extension is optional), and `share()` makes values available in every template:
 
 ```php
 $template = $mf('template');
@@ -39,22 +38,20 @@ $mf->get('/hello/{name}', function ($name, $template) {
 });
 ```
 
-Values passed to `render()` with the same name take precedence over the shared ones.
-Layouts and partials are found in the directory too, absolute paths are used as they are.
+Values passed to `render()` win over shared ones with the same name. Layouts and partials are found in the directory too, and absolute paths are used as they are.
 
 ## Escaping
 
-**Always escape the values** printed in the HTML with `$this->e()`, so they can't add tags or scripts ([XSS](https://owasp.org/www-community/attacks/xss/)):
+**Always escape** the values you print in HTML with `$this->e()`, so they can't inject tags or scripts ([XSS](https://owasp.org/www-community/attacks/xss/)):
 
 ```html
 <p><?php echo $this->e($comment); ?></p>
 <a href="<?php echo $this->e($url); ?>" title="<?php echo $this->e($title); ?>">Link</a>
 ```
 
-With `$comment` equal to `<script>alert(1)</script>`, the page shows the text `<script>alert(1)</script>` instead of running it.
-`e()` uses `htmlspecialchars` with `ENT_QUOTES`, so it's safe in attributes too. Escaping arrays or objects without a `__toString` method throws an `InvalidArgumentException`.
-
-Outside the templates, use `$mf('template')->e($value)`.
+A `<script>` in `$comment` is shown as text, not run.
+`e()` uses `htmlspecialchars` with `ENT_QUOTES`, so it's safe in attributes too; arrays and objects without `__toString` throw `InvalidArgumentException`.
+Outside templates, use `$mf('template')->e($value)`.
 
 ## Loops and conditions
 
@@ -74,7 +71,7 @@ PHP's [alternative syntax](https://www.php.net/manual/en/control-structures.alte
 
 ## Partials
 
-A template can render other templates, like a piece of the page used in many places:
+A template can render other templates:
 
 ```html
 <?php foreach ($posts as $post): ?>
@@ -84,8 +81,7 @@ A template can render other templates, like a piece of the page used in many pla
 
 ## Layouts and sections
 
-A template can be wrapped in a layout calling `$this->layout()`.
-The output of the template is the `content` section of the layout, other sections are captured between `$this->start()` and `$this->stop()`.
+`$this->layout()` wraps a template in a layout: the template output is the layout's `content` section, and other sections are captured between `$this->start()` and `$this->stop()`.
 
 `templates/layout.html.php`:
 
@@ -115,21 +111,20 @@ The output of the template is the `content` section of the layout, other section
 echo $mf('template')->render(__DIR__.'/templates/page.html.php', ['name' => 'Alice']);
 ```
 
--   the layout receives the data of the template, merged with the data passed to `$this->layout()`
--   layouts can use other layouts, building a multi-level inheritance
+-   the layout gets the template data plus the data passed to `$this->layout()`, and layouts can use other layouts
 -   `$this->section($name, $default)` returns `$default` when the section isn't defined
--   a section defined by a template has precedence over the same section defined by its layouts
--   `content` is a reserved section name, sections not closed throw a `LogicException`
+-   a template's section wins over the same section of its layouts
+-   `content` is reserved, and an unclosed section throws `LogicException`
 
 ## Errors
 
--   rendering a template that doesn't exist throws an `InvalidArgumentException`
--   if a template throws an exception, its partial output is discarded and the exception is propagated
--   template data can't overwrite the engine internals (e.g. a `this` key)
+-   a missing template throws `InvalidArgumentException`
+-   if a template throws, its partial output is discarded and the exception propagates
+-   data can't overwrite the engine internals (like a `this` key)
 
 ## Other uses
 
-The output is a string, so it can be used for anything, like the body of an email (see [[Mailer]]):
+The output is a string, so it also works for the body of an email (see [[Mailer]]):
 
 ```php
 $mf('mailer')->send([

@@ -1,5 +1,5 @@
-Crystal can send the [Cross-Origin Resource Sharing](https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS) headers, so APIs can be called by JavaScript running on other origins.
-CORS is disabled by default, enable it as soon as possible, before any output:
+Crystal can send [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS) headers, so JavaScript on other origins can call your API.
+It's off by default: enable it at the top of `index.php`, before any output:
 
 ```php
 $mf = require __DIR__.'/crystal.php';
@@ -14,29 +14,29 @@ $mf->get('/api/users', function () {
 });
 ```
 
-JavaScript running on `https://app.example.com` can now call the API:
+JavaScript on `https://app.example.com` can now call the API:
 
 ```js
 const response = await fetch('https://api.example.com/api/users');
 const data = await response.json();
 ```
 
-When the request comes from an allowed origin, the headers are sent with every response of the matching paths: responses returned by the routes, output of callbacks using `echo` and [[Errors]] responses too, so the client can read the error instead of a generic CORS failure.
-Requests from other origins receive no CORS headers and the browser blocks them.
+Requests from an allowed origin get the headers on every response of the matching paths, [[Errors]] responses included, so the client reads the error instead of a generic CORS failure.
+Other origins get no CORS headers, and the browser blocks them.
 
 ## Options
 
 | Option | Default | Description |
 | --- | --- | --- |
 | `origins` | `[]` | allowed origins, like `https://example.com`, `https://*.example.com` (any subdomain) or `*` (any origin) |
-| `methods` | `[]` | allowed methods of the preflight requests, the requested one when empty |
-| `headers` | `[]` | allowed request headers of the preflight requests, the requested ones when empty |
+| `methods` | `[]` | allowed methods of preflight requests; the requested one when empty |
+| `headers` | `[]` | allowed request headers of preflight requests; the requested ones when empty |
 | `expose` | `[]` | response headers readable by the client, like `X-Total-Count` |
 | `credentials` | `false` | allow cookies and the `Authorization` header |
 | `max_age` | `0` | seconds the browser can cache the preflight response, `0` to not send it |
-| `paths` | `.*` | regular expression of the paths, relative to the base path like the routes |
+| `paths` | `.*` | regular expression of the paths, relative to the base path like routes |
 
-Unknown options throw an `InvalidArgumentException`, so typos don't go unnoticed.
+Unknown options throw `InvalidArgumentException`, so typos don't go unnoticed.
 
 ### Common configurations
 
@@ -57,16 +57,13 @@ $mf('cors')->enable([
 ]);
 ```
 
-With `credentials`, the `*` origin can't be used by browsers: the origin of the request is sent instead.
-`Vary: Origin` is sent when the response depends on the origin, so caches don't share it between origins.
+With `credentials` browsers reject `*`, so the request's origin is sent instead. `Vary: Origin` is added when the response depends on the origin.
 
 ## Preflight requests
 
-Browsers send an `OPTIONS` request before requests that aren't "simple" (like JSON `POST` requests or requests with an `Authorization` header).
-There's no need to define `OPTIONS` routes: when CORS is enabled and some routes match the path but not the `OPTIONS` method, the router answers with a `204` response, the `Allow` header and the CORS headers.
-When CORS isn't enabled, `OPTIONS` requests are handled like any other method.
-
-Routes matching the `OPTIONS` method are invoked as usual, and when no route matches the path a 404 response is sent (see [[Errors]]).
+Browsers send an `OPTIONS` request before "non-simple" requests (like JSON `POST` or requests with `Authorization`).
+You don't define `OPTIONS` routes: with CORS enabled, when routes match the path but not `OPTIONS`, the router answers `204` with `Allow` and the CORS headers.
+Without CORS, `OPTIONS` is handled like any other method. Routes matching `OPTIONS` run as usual, and an unmatched path is a 404 (see [[Errors]]).
 
 ## Inspecting the headers
 

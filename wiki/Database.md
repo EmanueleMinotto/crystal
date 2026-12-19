@@ -1,5 +1,5 @@
 The `database` service runs queries and CRUD operations over a [PDO](https://www.php.net/manual/en/book.pdo.php) connection.
-Set the connection once, at the beginning of `index.php`:
+Set the connection once, at the top of `index.php`:
 
 ```php
 $mf = require __DIR__.'/crystal.php';
@@ -14,7 +14,7 @@ $mf('database')::setPdo(new PDO('mysql:host=localhost;dbname=app;charset=utf8mb4
 $mf('database')::setPdo(new PDO('pgsql:host=localhost;dbname=app', 'user', 'password'));
 ```
 
-Then the routes receive the service as the `$database` parameter:
+Routes receive the service as `$database`:
 
 ```php
 $mf->get('/api/posts/{id:[0-9]+}', function (int $id, $database) {
@@ -39,7 +39,7 @@ $database->update('posts', ['status' => 'published'], $id);
 $database->delete('posts', $id);
 ```
 
-`read`, `update` and `delete` find the rows by `id`, by another column (third argument of `read`, fourth of `update`) or by conditions:
+`read`, `update` and `delete` find rows by `id`, by another column (third argument of `read`, fourth of `update`) or by conditions:
 
 ```php
 $database->read('users', 'alice@example.com', 'email');
@@ -65,7 +65,7 @@ $database->select('posts', '*', [], 'id DESC', 10);               // LIMIT 10
 $database->select('posts', '*', [], 'id DESC', '10 OFFSET 20');   // LIMIT 10 OFFSET 20
 ```
 
-On PHP 8, named arguments skip the arguments with their default value:
+On PHP 8, named arguments skip the defaults:
 
 ```php
 // PHP 8.0+
@@ -73,30 +73,30 @@ $database->select('posts', order: 'id DESC', limit: 10);
 $database->select('posts', where: ['status' => 'published']);
 ```
 
-To split the rows in pages, see [[Pagination]].
+To split rows in pages, see [[Pagination]].
 
 ### Conditions
 
-The conditions of `select`, `read`, `update` and `delete`:
+`select`, `read`, `update` and `delete` accept:
 
 | Condition | SQL |
 | --- | --- |
 | `42` | `id = 42` |
-| `[1, 2, 3]` | `id IN (1, 2, 3)`, an empty list matches no rows |
+| `[1, 2, 3]` | `id IN (1, 2, 3)`, an empty list matches nothing |
 | `['status' => 'published']` | `status = 'published'` |
 | `['status' => 'published', 'author_id' => 7]` | `status = 'published' AND author_id = 7` |
 | `['views > ?' => 100]` | `(views > 100)` |
 | `['status = ? OR status = ?' => ['draft', 'review']]` | `(status = 'draft' OR status = 'review')` |
 | `['title LIKE ?' => '%php%', 'views > ?' => 100]` | `(title LIKE '%php%') AND (views > 100)` |
 | `['status' => 'published', 'views > ?' => 100]` | `status = 'published' AND (views > 100)` |
-| `['email = :email' => ['email' => 'alice@example.com']]` | `(email = 'alice@example.com')`, named placeholders |
+| `['email = :email' => ['email' => 'alice@example.com']]` | `(email = 'alice@example.com')` |
 
-Values are always passed as query parameters, so they're safe.
-The SQL conditions of a call can use positional (`?`) or named (`:email`) placeholders, not both: combining them throws an `InvalidArgumentException`.
+Values are always query parameters, so they're safe.
+A call can use positional (`?`) or named (`:email`) placeholders, not both (`InvalidArgumentException`).
 
 ## Query builder
 
-`table($name)` builds a query with chained methods, an alternative to the arrays of `select()` and to SQL strings:
+`table($name)` builds a query with chained methods:
 
 ```php
 $adults = $database->table('users')
@@ -110,24 +110,24 @@ $adults = $database->table('users')
 
 | Method | Description |
 | --- | --- |
-| `where($column, $value)` / `where($column, $operator, $value)` | conditions joined by `AND`, operators are `=`, `!=`, `<>`, `<`, `<=`, `>`, `>=`, `LIKE` and `NOT LIKE` |
+| `where($column, $value)` / `where($column, $operator, $value)` | conditions joined by `AND`; operators are `=`, `!=`, `<>`, `<`, `<=`, `>`, `>=`, `LIKE`, `NOT LIKE` |
 | `whereRaw($sql, $params)` | an SQL condition with `?` placeholders, like `'views > ? AND views < ?'` |
 | `select($columns)` / `orderBy($column, $direction)` / `limit($n)` / `offset($n)` | the offset needs a limit |
-| `get()` / `first()` | the rows, the first row (`null` when there are none) |
+| `get()` / `first()` | the rows, the first row (`null` if none) |
 | `value($column)` / `pluck($column)` | a value of the first row, a list of values |
 | `count()` / `exists()` | number of rows, whether there are some |
 | `update($values)` / `delete()` | change or remove the rows, returning how many |
 
-An array is `IN` (`NOT IN` with `!=`), `null` is `IS NULL` (`IS NOT NULL` with `!=`):
+An array is `IN` (`NOT IN` with `!=`), and `null` is `IS NULL` (`IS NOT NULL` with `!=`):
 
 ```php
 $database->table('posts')->where('status', ['draft', 'review'])->where('deleted_at', null)->count();
 ```
 
--   values are query parameters, table and column names are quoted and must be plain names (letters, numbers, underscores and dots): anything else, like the direction of `orderBy()` or an operator, throws an `InvalidArgumentException`
--   `update()` and `delete()` need a condition, otherwise a `LogicException` is thrown: use `whereRaw('1 = 1')` to change every row on purpose
--   conditions are joined by `AND` only, use `whereRaw()` for `OR` and for the conditions between columns
--   the same limits of `select()` apply (`LIMIT`/`OFFSET` syntax, so not SQL Server)
+-   values are query parameters; table and column names are quoted and must be plain (letters, numbers, underscores, dots), otherwise (like a bad `orderBy()` direction or operator) `InvalidArgumentException`
+-   `update()` and `delete()` need a condition, otherwise `LogicException`: use `whereRaw('1 = 1')` to change every row on purpose
+-   conditions are joined by `AND` only: use `whereRaw()` for `OR` and for comparing columns
+-   `LIMIT`/`OFFSET` syntax, so not SQL Server
 
 ## Custom queries
 
@@ -146,11 +146,11 @@ $database->query('CREATE TABLE IF NOT EXISTS tags (id INTEGER PRIMARY KEY, name 
 ```
 
 Named parameters work too: `query('SELECT * FROM users WHERE email = :email', ['email' => $email])`.
-To version the schema changes, see [[Migrations]].
+To version schema changes, see [[Migrations]].
 
 ## Transactions
 
-`transactional()` applies all the changes of the callback, or none of them when it throws an exception:
+`transactional()` applies all the changes of the callback, or none if it throws:
 
 ```php
 $mf->post('/api/orders', function ($request, $database) {
@@ -165,9 +165,9 @@ $mf->post('/api/orders', function ($request, $database) {
 });
 ```
 
-`transactional()` can be nested: inside a transaction the callback is part of it, and the outer one applies or discards all the changes.
+Nested calls are part of the outer transaction, which applies or discards everything.
 
-The same with the single operations:
+The same step by step:
 
 ```php
 $database->beginTransaction();
@@ -188,21 +188,19 @@ $database->inTransaction(); // false
 
 ## Supported databases
 
-MySQL, MariaDB, PostgreSQL and SQLite are tested. On SQL Server `read` and the limit of `select` don't work, since `LIMIT` isn't supported.
+MySQL, MariaDB, PostgreSQL and SQLite are tested. On SQL Server `read` and the limit of `select` don't work, since it has no `LIMIT`.
 
-Table and column names are quoted with the syntax of the database: backticks for MySQL, MariaDB and SQLite, brackets for SQL Server, double quotes (the SQL standard) for PostgreSQL and the others.
-So reserved words like `order` or `group` can be used as names.
+Table and column names are quoted with the syntax of the database (backticks for MySQL, MariaDB and SQLite, brackets for SQL Server, double quotes for the others), so reserved words like `order` or `group` work as names.
+Custom SQL (conditions, ordering, `query`) isn't changed: use `quoteIdentifier` there when needed.
 
 ```php
 $database->quoteIdentifier('order');       // `order` on MySQL, "order" on PostgreSQL
 $database->quoteIdentifier('app.users');   // `app`.`users` on MySQL
 ```
 
-`driver()` returns the name of the PDO driver, like `mysql` or `sqlite`, to write SQL for a specific database.
-
-Custom SQL (conditions, ordering, `query`) isn't changed, so use `quoteIdentifier` there too when needed.
+`driver()` returns the PDO driver name (`mysql`, `sqlite`, ...), to write SQL for a specific database.
 
 ## Details
 
 -   `setPdo()` sets the `ERRMODE_EXCEPTION` and `ATTR_STRINGIFY_FETCHES` attributes of the connection
--   the connection is shared: [[Migrations]], [[Pagination]], `useDatabase()` and `rememberWithDatabase()` of the [[Authentication]] use it too
+-   the connection is shared with [[Migrations]], [[Pagination]], and the `useDatabase()` and `rememberWithDatabase()` of [[Authentication]]

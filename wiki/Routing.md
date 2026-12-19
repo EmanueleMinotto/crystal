@@ -1,4 +1,4 @@
-Routes connect a path to a callback. Every request is sent to `index.php` by the webserver (see [[Webserver Configuration]]), and crystal invokes the callbacks of the routes matching it.
+Routes connect a path to a callback. The webserver sends every request to `index.php` (see [[Webserver Configuration]]), and crystal invokes the callbacks of the routes that match.
 
 ```php
 <?php
@@ -27,7 +27,7 @@ $mf->patch('/posts/{id}', $update);
 $mf->delete('/posts/{id}', $remove);
 ```
 
-`$mf($path, $callback, $methods)` accepts a regular expression of the methods, `GET` when it's missing:
+`$mf($path, $callback, $methods)` takes a regular expression of methods, `GET` by default:
 
 ```php
 $mf('/search', $search, 'GET|POST');
@@ -46,7 +46,7 @@ $mf->get('/', $object); // with an __invoke method
 
 ## Route parameters
 
-`{name}` matches a segment of the path, `{name:pattern}` uses its own regular expression.
+`{name}` matches a path segment, `{name:pattern}` uses its own regular expression.
 Parameters are passed to the callback by name:
 
 ```php
@@ -58,7 +58,7 @@ $mf->get('/users/{id:[0-9]+}/posts/{slug}', function ($slug, $id) {
 // Post hello-world of the user 42
 ```
 
-Values are strings, typed parameters receive them converted by PHP:
+Values are strings, and typed parameters get them converted by PHP:
 
 ```php
 $mf->get('/users/{id:[0-9]+}', function (int $id) {
@@ -66,7 +66,7 @@ $mf->get('/users/{id:[0-9]+}', function (int $id) {
 });
 ```
 
-Optional parts are regular expressions too, the parameter receives its default value when the part is missing:
+Optional parts are regular expressions, and the parameter gets its default when the part is missing:
 
 ```php
 $mf->get('/blog(?:/page/{page:[0-9]+})?', function (int $page = 1) {
@@ -95,12 +95,12 @@ $mf->get('/old', function ($response) {
 });
 ```
 
-Other returned values, like strings, are ignored: use `echo` for them.
+Other returned values, like strings, are ignored: use `echo`.
 
 ## Services as parameters
 
-Parameters without a value from the path receive the service with the same name, like `$request`, `$response` or `$database`.
-Parameters typed with a class receive an instance made by the [[Dependency Injection]] container:
+Parameters without a value from the path get the service with the same name (`$request`, `$response`, `$database`).
+Parameters typed with a class get an instance made by the [[Dependency Injection]] container:
 
 ```php
 $mf->post('/posts/{id:[0-9]+}/comments', function (int $id, $request, $database) {
@@ -116,17 +116,14 @@ $mf->get('/posts', function (PostRepository $posts) {
 });
 ```
 
-So `use ($mf)` isn't needed in the callbacks, it can still be used:
+`use ($mf)` still works, but isn't needed.
 
-```php
-$mf->get('/posts', function () use ($mf) {
-    return $mf('database')->select('posts');
-});
-```
+-   only objects are injected: services, factories without arguments (like `response`, new each time) and objects set with `$mf('name', $object)`, not settings
+-   values from the path are never replaced: parameters without a value or a service get `null` or their default
 
 ## Not found pages
 
-Enable the [[Errors]] handling: requests not matching any route receive a 404 page, or a 405 page when only the method doesn't match.
+With the [[Errors]] handling enabled, requests that match no route get a 404 page, or a 405 when only the method doesn't match:
 
 ```php
 $mf('errors')->enable();
@@ -139,11 +136,9 @@ $mf->get('/', function () {
 // POST /       → 405 Method Not Allowed
 ```
 
-Custom error pages are described in [[Errors]].
-
 ## Named routes and URLs
 
-Routes can be named with the fourth argument of the shortcuts (the fifth one of `$mf()`), and their URLs generated with the `router` service:
+Name a route with the fourth argument of the shortcuts (the fifth of `$mf()`), and generate its URL with the `router` service:
 
 ```php
 $mf->get('/posts/{id:[0-9]+}', $show, 0, 'posts.show');
@@ -155,24 +150,21 @@ $router->url('posts.show', ['id' => 42, 'page' => 2]); // "/posts/42?page=2"
 $router->has('posts.show');                            // true
 ```
 
-On PHP 8, named arguments skip the priority:
+On PHP 8 named arguments skip the priority:
 
 ```php
 // PHP 8.0+
 $mf->get('/posts/{id:[0-9]+}', $show, name: 'posts.show');
 ```
 
--   the base path of the application (the directory of `index.php`) is added
--   parameters not used by the route are added to the query string
--   values are URL encoded and must match their pattern, otherwise an `InvalidArgumentException` is thrown
--   names must be unique, defining a name twice throws an `InvalidArgumentException`
-
-URLs can be generated for routes made of literal characters, escaped characters (like `\.`) and parameters.
-For routes using other regular expressions (like `.*`, alternatives or optional parts) `url()` throws a `LogicException`, but they can still be named.
+-   the base path of the application (the directory of `index.php`) is added, and unused parameters go in the query string
+-   values are URL encoded and must match their pattern, otherwise `InvalidArgumentException`
+-   defining a name twice throws `InvalidArgumentException`
+-   `url()` works for routes made of literal characters, escaped characters (like `\.`) and parameters; other expressions (`.*`, alternatives, optional parts) can be named but `url()` throws `LogicException`
 
 ## Groups
 
-Groups share a prefix of the path, a prefix of the names and the [[Middleware]]:
+A group shares a path prefix, a name prefix and [[Middleware]]:
 
 ```php
 $mf('router')->group('/admin', function ($route) {
@@ -186,12 +178,11 @@ $mf('router')->group('/admin', function ($route) {
 }, [$mf('auth')->middleware('admin')], 'admin.');
 ```
 
-`$route` has the same methods of `$mf` (`get`, `post`, `put`, `patch`, `delete`, `group` and `$route($path, $callback, $methods, $priority, $name)`).
-The middlewares of the outer groups run first.
+`$route` has the methods of `$mf` (`get`, `post`, `put`, `patch`, `delete`, `group` and `$route($path, $callback, $methods, $priority, $name)`), and the middlewares of the outer groups run first.
 
 ## Multiple matching routes
 
-Routes are regular expressions and, unlike most frameworks, **every route matching the request is invoked**, in the order they're defined:
+Routes are regular expressions and, unlike most frameworks, **every matching route is invoked**, in the order they're defined:
 
 ```php
 $mf->get('/hello/world', function () {
@@ -206,12 +197,11 @@ $mf->get('/hello(.*)', function () {
 // Hello World!
 ```
 
--   a callback returning a response (or an array) stops the next ones, see [[Request Response]]
--   [`exit()`](https://www.php.net/manual/en/function.exit.php) stops the next callbacks too
+A callback that returns a response (or an array) stops the next ones (see [[Request Response]]), and so does [`exit()`](https://www.php.net/manual/en/function.exit.php).
 
 ### Only the first route
 
-With the first match mode only the first matching route (by priority, then in the order they're defined) is invoked, like in most frameworks:
+`firstMatch()` invokes only the first matching route (by priority, then definition order), like most frameworks:
 
 ```php
 $mf('router')->firstMatch();
@@ -224,12 +214,12 @@ $mf->get('/users/{id}', function ($id) {
     echo 'User '.$id;
 });
 
-// GET /users/new → New user form (without the first match mode: New user formUser new)
+// GET /users/new → New user form (without firstMatch(): New user formUser new)
 ```
 
 ### Priorities
 
-The priority (third argument of the shortcuts, fourth of `$mf()`) changes the order: `0` (the default) runs first, then `1`, `2`, and so on.
+The priority (third argument of the shortcuts, fourth of `$mf()`) changes the order: `0` (default) runs first, then `1`, `2`, and so on.
 
 ```php
 $mf->get('/', function () { echo 'A'; }, 1);
@@ -242,32 +232,27 @@ $mf->get('/', function () { echo 'B'; }, 0);
 
 ### Regular expressions
 
-The path is a regular expression matched against the whole requested path (without the query string).
-Placeholders are a shorter syntax for [named subpatterns](https://www.php.net/manual/en/regexp.reference.subpatterns.php), these routes are the same:
+The path is a regular expression matched against the whole requested path, without the query string.
+Placeholders are shorter [named subpatterns](https://www.php.net/manual/en/regexp.reference.subpatterns.php): these routes are the same.
 
 ```php
 $mf->get('/users/{id:[0-9]+}/posts/{slug}', $callback);
 $mf->get('/users/(?P<id>[0-9]+)/posts/(?P<slug>[^/]+)', $callback);
 ```
 
-Quantifiers (like `[0-9]{2}`) and escaped braces (`\{`) aren't placeholders.
-Values of subpatterns without a name are passed in order, as the first parameters.
+Quantifiers (`[0-9]{2}`) and escaped braces (`\{`) aren't placeholders.
+Unnamed subpatterns are passed in order, as the first parameters.
 
-### Parameters conversion
+### Parameter conversion
 
-When PHP can't convert a value to the type of the parameter:
+When PHP can't convert a value to the parameter type:
 
--   empty values (like an optional part not matched) receive the default value of the parameter, or `null` when the parameter accepts it
--   other values (like `abc` for `int $id`) are a 404 response when the [[Errors]] handling is enabled
-
-### Injected services
-
--   only objects are injected: services, factories without arguments (like `response`, a new response each time) and objects set with `$mf('name', $object)`, settings aren't
--   values from the path are never replaced: parameters without a value and without a service receive `null` or their default value
+-   an empty value (like an unmatched optional part) gets the default, or `null` if the parameter accepts it
+-   any other value (like `abc` for `int $id`) is a 404 when the [[Errors]] handling is enabled
 
 ### The `router:not-found` pattern
 
-Without the [[Errors]] handling, `$mf('router:not-found')` returns a regular expression matching the paths not matched by the routes defined **before** it:
+Without the [[Errors]] handling, `$mf('router:not-found')` is a regular expression for the paths not matched by the routes defined **before** it:
 
 ```php
 $mf->get('/', function () {
@@ -280,4 +265,4 @@ $mf($mf('router:not-found'), function () {
 }, '.*');
 ```
 
-With the [[Errors]] handling enabled, a route using it replaces the automatic 404 response.
+With the [[Errors]] handling enabled, a route using it replaces the automatic 404.

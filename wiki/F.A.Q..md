@@ -1,12 +1,12 @@
 ## I get a blank page
 
-Enable the [[Errors]] handling with the debug mode, the page will show the exception:
+Enable [[Errors]] in debug mode to see the exception:
 
 ```php
 $mf('errors')->enable(true);
 ```
 
-Never use the debug mode on a public website: use `$mf('errors')->enable()` there.
+Never use debug mode on a public website: use `$mf('errors')->enable()` there.
 
 ## Every page except the home is a 404 of the webserver
 
@@ -87,13 +87,12 @@ $database = main('database');
 
 ## Which PHP versions are supported?
 
-Every version from PHP 7.0 to PHP 8.6, all of them are tested by the continuous integration.
+PHP 7.0 to 8.6, all tested by the continuous integration.
 
 ## There's a bug or I have a suggestion
 
-Report it or fix it: read the [contributing guidelines](https://github.com/EmanueleMinotto/crystal/blob/master/.github/CONTRIBUTING.md) and open a pull request. (Thanks)
+Read the [contributing guidelines](https://github.com/EmanueleMinotto/crystal/blob/master/.github/CONTRIBUTING.md) and open a pull request. Thanks!
 
-Following the original idea, nothing was defined in the test environment: the framework is tested using GitHub Actions and [phpt files](https://qa.php.net/phpt_details.php) through PHPUnit.
-The examples of the [[Getting Started]] and [[Cookbook]] pages are tested too.
+The framework is tested on GitHub Actions with [phpt files](https://qa.php.net/phpt_details.php) through PHPUnit, and so are the examples of the [[Getting Started]] and [[Cookbook]] pages.
 
 ![Continuous Integration](https://github.com/EmanueleMinotto/crystal/workflows/Continuous%20Integration/badge.svg)

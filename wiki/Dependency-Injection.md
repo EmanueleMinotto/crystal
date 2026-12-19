@@ -1,5 +1,4 @@
-Services are the objects of the application, like the database connection or a repository.
-They're defined with a name and a factory, and created when they're used:
+A service is an object of the application, like a repository. Define it with a name and a factory: it's created when used.
 
 ```php
 class PostRepository
@@ -24,12 +23,11 @@ $mf->get('/api/posts', function ($posts) {
 $latest = $mf('posts')->latest();
 ```
 
-The name must be a valid PHP variable name, like `posts` or `mailer_queue`.
+The name must be a valid PHP variable name, like `posts`.
 
 ## Shared instances
 
-A factory is invoked each time the service is requested, so it returns a new object each time.
-To share one instance, define the service with `share()`: the factory is invoked on first use, then every call returns the same object.
+A factory runs at every request, so it returns a new object each time. With `share()` it runs once and every call returns the same object:
 
 ```php
 $mf('container')->share('posts', function () use ($mf) {
@@ -39,7 +37,7 @@ $mf('container')->share('posts', function () use ($mf) {
 $mf('posts') === $mf('posts'); // true
 ```
 
-An object created now can be passed directly:
+Or pass an existing object:
 
 ```php
 $mf('clock', new DateTimeImmutable());
@@ -47,7 +45,7 @@ $mf('clock', new DateTimeImmutable());
 
 ## Settings
 
-Values that aren't callable are settings: they're returned as they are.
+Values that aren't callable are settings, returned as they are.
 
 ```php
 $mf('site_name', 'My blog');
@@ -58,12 +56,11 @@ $mf->get('/', function () use ($mf) {
 });
 ```
 
-Settings aren't injected in the route callbacks (only objects are), use `use ($mf)` or the [[Configuration]] service for them.
-Built-in settings, like `json_flags` (see [[Request Response]]), are described in the pages of their services.
+Settings aren't injected in route callbacks (only objects are): use `use ($mf)` or [[Configuration]].
 
 ## Factories with arguments
 
-The `container` service ([PSR-11](https://www.php-fig.org/psr/psr-11/)-like) passes additional arguments to the factories:
+The `container` service ([PSR-11](https://www.php-fig.org/psr/psr-11/)-like) passes extra arguments to factories:
 
 ```php
 $mf('greeter', function ($greeting = 'Hello') {
@@ -80,11 +77,11 @@ $container->get('greeter');                   // same as $mf('greeter')
 call_user_func($container->get('greeter', 'Ciao'), 'Alice'); // "Ciao Alice!"
 ```
 
-The container has the same values defined with `$mf()`, and `$container->set($name, $value)` is the same as `$mf($name, $value)`.
+The container holds the same values as `$mf()`, and `$container->set($name, $value)` is `$mf($name, $value)`.
 
 ## Autowiring
 
-`make()` creates an object of a class, creating the objects required by its constructor too:
+`make()` creates an object and the objects its constructor needs:
 
 ```php
 class Mailer {}
@@ -99,9 +96,8 @@ class Newsletter
 $newsletter = $mf('container')->make(Newsletter::class);
 ```
 
-Objects made by `make()` are stored in the container with the name of their class, so the next calls return the same instances.
-
-Route parameters typed with a class receive the object made by `make()`, without defining any service:
+Objects made by `make()` are stored under their class name, so the next calls return the same instance.
+Route parameters typed with a class get the object made by `make()`, with no service defined:
 
 ```php
 $mf->post('/newsletter', function (Newsletter $newsletter) {
@@ -111,7 +107,7 @@ $mf->post('/newsletter', function (Newsletter $newsletter) {
 
 ### Interfaces
 
-Constructors requiring interfaces need an alias to the class to use:
+A constructor that needs an interface needs an alias to the class to use:
 
 ```php
 interface CacheInterface {}
@@ -162,8 +158,7 @@ $report = $mf('container')->make(Report::class); // receives a FileCache
 | `upload` | uploaded files, see [[Upload]] |
 | `validator` | validation rules, see [[Validation]] |
 
-Except `response`, they're created once: every call returns the same instance.
-They can be replaced like any other service:
+Except `response`, each is created once. Replace them like any service:
 
 ```php
 $mf('logger', new MyLogger());
@@ -173,7 +168,5 @@ $mf('logger'); // MyLogger instance, used by the other services too
 
 ## Details
 
--   strings that are names of functions are callable too: `$mf('format', 'date')` defines a factory invoking `date()`, use an array or an object to store them as settings
--   factories with required arguments aren't injected in the route callbacks, since they can't be invoked without arguments
-
-The dependency injection exists because Faryshta Mextly pointed out that crystal, at the beginning, was only a routing system: every other service is now built on top of it.
+-   a string naming a function is callable too: `$mf('format', 'date')` defines a factory invoking `date()`; use an array or an object to store it as a setting
+-   factories with required arguments aren't injected in route callbacks

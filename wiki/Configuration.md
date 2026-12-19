@@ -6,8 +6,8 @@ $config = $mf('config');
 
 ## Configuration
 
-Configuration can be loaded from arrays or files: `.php` (returning an array), `.json` and `.ini` (sections become nested arrays, values are typed).
-Every call is merged recursively into the values already loaded: associative arrays are merged key by key, while lists and scalars are replaced.
+Load configuration from arrays or files: `.php` (returning an array), `.json` and `.ini` (sections become nested arrays, values are typed).
+Each call merges recursively into the loaded values: associative arrays merge key by key, lists and scalars are replaced.
 
 ```php
 // config/app.php
@@ -23,7 +23,7 @@ $config->load(__DIR__.'/config/local.json'); // overrides only the keys it defin
 $config->load(['app' => ['debug' => true]]);
 ```
 
-Values are accessed using the dot notation:
+Read values with the dot notation:
 
 ```php
 $config->get('app.name');                  // "crystal"
@@ -36,7 +36,7 @@ $config->all();                            // every value as an array
 ## Environment variables
 
 `loadEnv()` reads a `.env` file and exposes the variables through `getenv()`, `$_ENV` and `$_SERVER`.
-Variables already defined in the environment (e.g. by the webserver) are **not** replaced, unless the second argument is `true`.
+Variables already defined (for example by the webserver) are **not** replaced, unless the second argument is `true`.
 
 ```
 # .env
@@ -71,8 +71,7 @@ $config->env('APP_SECRET', 'secret'); // "secret" when not defined
 
 ## Using both
 
-Load the environment first, then the configuration files that rely on it.
-Routes receive the service as the `$config` parameter:
+Load the environment first, then the files that use it. Routes receive the service as `$config`:
 
 ```php
 $config = $mf('config');
@@ -87,7 +86,7 @@ $mf->get('/', function ($config) {
 
 ### Environments
 
-One file for the common values, and one for each environment overriding some of them:
+One file for common values, and one per environment overriding some of them:
 
 ```
 config/

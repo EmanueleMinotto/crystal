@@ -1,4 +1,4 @@
-From the command line, `$mf()` receives a callback without a path: it's invoked with the [arguments](https://www.php.net/manual/en/reserved.variables.argv.php) of the script.
+On the command line, `$mf()` takes a callback without a path, invoked with the script's [arguments](https://www.php.net/manual/en/reserved.variables.argv.php).
 
 `hello.php`:
 
@@ -20,7 +20,7 @@ $ php hello.php Alice
 Hello Alice!
 ```
 
-Give a default value to the parameters, so the script works without arguments too.
+Give parameters a default, so the script works without arguments.
 
 ## Arguments and exit codes
 
@@ -40,7 +40,7 @@ $mf(function ($name = null, $times = 1) {
 
 ## Using the services
 
-The services are available with `$mf()`, configured as in the website:
+Services work as in the website:
 
 ```php
 // bin/cleanup.php: removes the sessions older than a week
@@ -55,12 +55,12 @@ $mf(function () use ($mf) {
 });
 ```
 
-By default the callbacks of the command line don't receive the services as parameters: use `use ($mf)`, or enable the `cli` service (see below).
-See [[Migrations]] for a migrations command, [[Queue]] for a worker and [[Scheduler]] for the tasks run by cron.
+By default callbacks don't receive services as parameters: use `use ($mf)`, or enable the `cli` service (below).
+See [[Migrations]], [[Queue]] (a worker) and [[Scheduler]] (tasks run by cron).
 
 ## Options and services
 
-Enable the `cli` service before defining the callbacks: options (like `--dry-run` or `--limit=10`) are removed from the arguments and read with `option()`, and the parameters without an argument receive the services, like in the routes.
+Enable the `cli` service before defining callbacks: options (like `--dry-run` or `--limit=10`) leave the arguments and are read with `option()`, and parameters without an argument receive services, like in routes.
 
 `bin/report.php`:
 
@@ -97,15 +97,14 @@ Sales: 10 rows
 Options: {"limit":"10","verbose":true}
 ```
 
--   `--name` is `true`, `--name=value` is the string `value`, a repeated option keeps the last value
--   arguments after `--`, and the ones starting with a single dash (like `-5`), aren't options
--   `$cli->arguments()` returns the arguments without the options
--   the arguments come first: a parameter receives a service only when the script has no argument for it, so put the services after the arguments
--   services after an optional argument need a default value too (like `$cli = null`): the service is injected anyway
--   parameters typed with a class receive an instance made by the [[Dependency Injection]] container
--   a required parameter without an argument nor a service throws an `ArgumentCountError` naming it, give the arguments a default value to print the usage instead
+-   `--name` is `true`, `--name=value` is the string `value`, and a repeated option keeps the last value
+-   arguments after `--`, and those starting with one dash (like `-5`), aren't options
+-   `$cli->arguments()` returns the arguments without options
+-   arguments come first: a parameter gets a service only when there's no argument for it, so put services after arguments, with a default (like `$cli = null`) when they follow an optional argument
+-   parameters typed with a class get an instance from the [[Dependency Injection]] container
+-   a required parameter with neither argument nor service throws `ArgumentCountError`: give arguments a default to print the usage instead
 
-Callbacks defined before `enable()` receive the arguments as they are, so the scripts not enabling it work as before.
+Callbacks defined before `enable()` receive the arguments as they are.
 
 ## Priorities
 
@@ -120,9 +119,5 @@ $mf(function () { echo 'A'; });
 
 ## Command line or website
 
-Crystal is in command line mode when there's no requested URL (`$_SERVER['REQUEST_URI']` is empty), so:
-
--   a script is either a website or a command line script: routes like `$mf->get()` can't be defined from the command line
--   a callback without a path in `index.php` (`$mf(function () { ... })`) doesn't work in the website
-
-Share the configuration between them with a file required by both, like `bootstrap.php`.
+Crystal is in command line mode when there's no requested URL (`$_SERVER['REQUEST_URI']` is empty), so a script is either a website or a command line script: routes like `$mf->get()` don't work on the command line, and a callback without a path doesn't work in the website.
+Share the configuration with a file required by both, like `bootstrap.php`.

@@ -1,4 +1,4 @@
-The `mailer` service composes and sends emails, with plain text, HTML and attachments, using `mail()` or an SMTP server.
+The `mailer` service sends emails with text, HTML and attachments, using `mail()` or an SMTP server.
 
 ```php
 $mf('mailer')->setDriver('smtp', [
@@ -23,9 +23,9 @@ $mf->post('/password-reset', function ($request, $mailer) {
 });
 ```
 
-## Sending an Email
+## Sending an email
 
-Messages are arrays, the mailer builds the MIME message and sends it with the configured driver:
+A message is an array:
 
 ```php
 $mf('mailer')->send([
@@ -45,22 +45,19 @@ $mf('mailer')->send([
 ]);
 ```
 
-Supported keys:
+-   `from`: exactly one sender address
+-   `to`, `cc`, `bcc`, `reply_to`: an address, a list, or an `address => name` array; at least one recipient
+-   `subject`: non-ASCII subjects and names are encoded ([RFC 2047](https://www.rfc-editor.org/rfc/rfc2047))
+-   `text` and/or `html`: with both, a `multipart/alternative` message is sent
+-   `headers`: more headers, as `name => value`
+-   `attachments`: file paths, or arrays with `path` (or `content` and `name`) and an optional `type` (`application/octet-stream` by default)
 
-* `from`: the sender, exactly one address is required
-* `to`, `cc`, `bcc`, `reply_to`: an address (`'a@example.com'`), a list of addresses or an associative array of `address => name`, at least one recipient is required
-* `subject`: non-ASCII subjects (and names) are encoded as described in [RFC 2047](https://www.rfc-editor.org/rfc/rfc2047)
-* `text` and/or `html`: when both are defined, a `multipart/alternative` message is sent
-* `headers`: additional headers, as `name => value`
-* `attachments`: file paths or arrays with `path` (or `content` and `name`) and an optional `type` (`application/octet-stream` by default)
-
-Addresses are validated with [`filter_var`](https://www.php.net/manual/en/function.filter-var.php) and line breaks in header values are rejected to prevent headers injection: in both cases an `InvalidArgumentException` is thrown.
-
+Addresses are checked with [`filter_var`](https://www.php.net/manual/en/function.filter-var.php) and line breaks in headers are rejected to prevent injection: both throw `InvalidArgumentException`.
 `send` returns the success reported by the driver.
 
-### Default Values
+### Default values
 
-Values shared by every message (e.g. the sender) can be defined once:
+Share values like the sender between messages:
 
 ```php
 $mailer = $mf('mailer');
@@ -76,9 +73,9 @@ $mailer->send([
 ]);
 ```
 
-### Using Templates
+### Templates
 
-The [[Template Engine]] can be used to render the body:
+Render the body with the [[Template Engine]]:
 
 ```php
 $mf('mailer')->send([
@@ -89,13 +86,13 @@ $mf('mailer')->send([
 ]);
 ```
 
-## Choosing a Driver
+## Choosing a driver
 
-Call `setDriver` before sending the first message. If no driver is set, the PHP `mail()` function is used by default.
+Call `setDriver` before the first message. The default is the PHP `mail()` function.
 
 ### mail (default)
 
-Uses the [`mail`](https://www.php.net/manual/en/function.mail.php) function, so it depends on the `sendmail_path` (or `SMTP` on Windows) configuration.
+Uses [`mail`](https://www.php.net/manual/en/function.mail.php), so it depends on `sendmail_path` (or `SMTP` on Windows).
 
 ```php
 $mailer = $mf('mailer');
@@ -104,7 +101,7 @@ $mailer->setDriver('mail');
 
 ### SMTP
 
-Connects directly to an SMTP server, supporting `AUTH LOGIN` authentication and encryption (`ssl` for implicit TLS, `tls` for `STARTTLS`, both require the [OpenSSL](https://www.php.net/manual/en/book.openssl.php) extension).
+Connects to an SMTP server with `AUTH LOGIN` and encryption (`ssl` for implicit TLS, `tls` for `STARTTLS`; both need [OpenSSL](https://www.php.net/manual/en/book.openssl.php)).
 
 ```php
 $mailer = $mf('mailer');
@@ -120,9 +117,9 @@ $mailer->setDriver('smtp', [
 
 SMTP errors are thrown as `RuntimeException`.
 
-### Custom Driver
+### Custom driver
 
-Any object with a `send` method can be used as a driver (e.g. to use an HTTP API or to store messages during tests):
+Any object with a `send` method, like one for an HTTP API or to store messages in tests:
 
 ```php
 $mailer = $mf('mailer');
@@ -140,11 +137,11 @@ $mailer->setDriver(new class () {
 });
 ```
 
-The same structure is returned by `$mailer->compose($message)`, useful to inspect a message without sending it.
+`$mailer->compose($message)` returns the same structure, to inspect a message without sending it.
 
 ## Sending in the background
 
-Sending an email can take seconds: with the [[Queue]] the request answers at once and a worker sends the emails later, retrying the ones that fail.
+Sending can take seconds: with the [[Queue]] the request answers at once and a worker sends later, retrying failures.
 
 ```php
 $mf('queue')->handle('send-email', function (array $message) use ($mf) {
@@ -162,4 +159,4 @@ $mf('queue')->push('send-email', [
 ]);
 ```
 
-The payload is stored as JSON: use paths for the attachments, not their contents.
+The payload is stored as JSON: attach paths, not contents.

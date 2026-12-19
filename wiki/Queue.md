@@ -1,10 +1,10 @@
 The `queue` service runs slow work in the background: sending an email, resizing an image, calling a webhook.
-The request adds a job and answers at once, a worker (a [[command line script|CLI Usage]]) processes the jobs later.
-The jobs are stored with the [[Database]] service, so there's nothing to install.
+The request adds a job and answers at once; a worker (a [[command line script|CLI Usage]]) processes jobs later.
+Jobs live in the [[Database]], so there's nothing to install.
 
 ## Pushing jobs
 
-A job has a name and a payload: an array that must be encodable as JSON, so no objects, closures or resources.
+A job has a name and a payload: an array encodable as JSON (no objects, closures or resources).
 
 `index.php`:
 
@@ -28,19 +28,19 @@ $mf->post('/signup', function ($request, $response, $queue) {
 ```
 
 `push($job, $payload = [], $delay = 0, $queue = 'default')` returns the id of the job.
-The delay is in seconds, and a queue is just a name: use more queues to work on the urgent jobs first.
+The delay is in seconds, and a queue is just a name: use several to work on urgent jobs first.
 
 ```php
 $queue->push('report', ['month' => '2026-12'], 3600);        // in an hour
 $queue->push('welcome-email', ['to' => '...'], 0, 'emails'); // another queue
 ```
 
-The table (`crystal_jobs`) is created the first time the queue is used.
+The `crystal_jobs` table is created on first use.
 
 ## Handling jobs
 
-The handlers are registered with the name of the job, they receive the payload and the job (`id`, `queue`, `name` and `attempts`).
-Register them in a file required by both the website and the worker, like `bootstrap.php`:
+A handler is registered by job name and receives the payload and the job (`id`, `queue`, `name`, `attempts`).
+Register them in a file required by both the website and the worker:
 
 `bootstrap.php`:
 
@@ -55,12 +55,12 @@ $mf('queue')->handle('welcome-email', function (array $payload, array $job) {
 });
 ```
 
-A handler that returns is done and the job is deleted, a handler that throws fails.
+When a handler returns, the job is deleted; when it throws, the job fails.
 
 ## The worker
 
-`work($queue = 'default', $max = 0, $seconds = 0)` processes the jobs that are ready, the oldest first, and returns how many it took.
-It stops when there are no more jobs, after `$max` jobs or when `$seconds` have passed, whichever comes first (`0` means no limit).
+`work($queue = 'default', $max = 0, $seconds = 0)` processes ready jobs, oldest first, and returns how many it took.
+It stops when there are no more jobs, after `$max` jobs or after `$seconds` (`0` means no limit).
 
 `bin/worker.php`:
 
@@ -78,19 +78,17 @@ $mf(function () use ($mf) {
 });
 ```
 
-Run it every minute with cron (or from the [[Scheduler]], to keep a single entry in the crontab):
+Run it every minute with cron (or from the [[Scheduler]], for a single crontab entry):
 
 ```
 * * * * * php /var/www/app/bin/worker.php
 ```
 
-On hostings without cron, run it from a route protected by a secret and called by an external service that visits it every minute.
-
 ## Failures and retries
 
-When a handler throws, the job is tried again after `backoff × attempts` seconds, until `tries` attempts have been made.
-Then it's kept as failed, with the error: `failed()` lists the failed jobs, `retry($id)` puts one back in its queue with no attempts made and `forget($id)` deletes a job.
-A job with no handler fails at once, so the typo in its name shows up in `failed()`.
+When a handler throws, the job is retried after `backoff × attempts` seconds, until `tries` attempts. Then it stays failed, with its error.
+`failed()` lists failed jobs, `retry($id)` puts one back with no attempts made, and `forget($id)` deletes one.
+A job with no handler fails at once, so a typo in its name shows up in `failed()`.
 
 ```php
 foreach ($queue->failed() as $job) {
@@ -100,8 +98,8 @@ foreach ($queue->failed() as $job) {
 $queue->retry($id);
 ```
 
-Exceptions are reported by the [[Errors]] service too, so they end up in the [[Logger]].
-`size($queue = 'default')` is the number of jobs not failed, delayed ones included.
+Exceptions are reported by [[Errors]] too, so they reach the [[Logger]].
+`size($queue = 'default')` counts jobs not failed, delayed ones included.
 
 ## Options
 
@@ -110,16 +108,16 @@ $mf('queue')->configure([
     'table' => 'jobs',      // table of the jobs, default crystal_jobs
     'tries' => 5,           // attempts before a job fails, default 3
     'backoff' => 120,       // seconds multiplied by the attempts, default 60
-    'retry_after' => 600,   // seconds after which a job that was taken and never finished is processed again, default 300
+    'retry_after' => 600,   // seconds before a job taken and never finished runs again, default 300
 ]);
 ```
 
-Unknown options throw an `InvalidArgumentException`.
+Unknown options throw `InvalidArgumentException`.
 
 ## Details
 
--   a job is taken by one worker only, so more workers can run at the same time
--   a job runs **at least once**: when a worker dies in the middle of a job it runs again after `retry_after` seconds, so make handlers safe to repeat and set `retry_after` higher than the slowest job
--   `retry_after` doesn't stop a handler: the limit of the execution time of PHP does (see `set_time_limit()`)
--   the payload is given back as an array, so the objects of the payload become arrays
--   `queue` works with SQLite, MySQL and PostgreSQL (the `payload` is `LONGTEXT` on MySQL)
+-   one worker takes each job, so several workers can run together
+-   a job runs **at least once**: if a worker dies mid-job it runs again after `retry_after`, so make handlers safe to repeat and set `retry_after` above the slowest job
+-   `retry_after` doesn't stop a handler: PHP's execution time limit does (`set_time_limit()`)
+-   the payload comes back as an array, so objects become arrays
+-   it works with SQLite, MySQL and PostgreSQL

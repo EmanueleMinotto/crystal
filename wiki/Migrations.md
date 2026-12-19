@@ -1,10 +1,8 @@
-The `migrations` service versions the changes of the database schema, so every copy of the application (your computer, the server, ...) can be updated in the same way.
-It uses the connection of the [[Database]] service.
+The `migrations` service versions schema changes, so every copy of the application (your computer, the server) updates the same way, using the [[Database]] connection.
 
 ## Migration files
 
-Each migration is a file in a directory: the file name (without `.php`) is the version, the file returns the `up` callback or an array with the `up` and `down` callbacks.
-Both callbacks receive the [[Database]] service.
+A migration is a file in a directory: its name (without `.php`) is the version, and it returns the `up` callback or an array with `up` and `down`, which receive the [[Database]] service.
 
 ```
 migrations/
@@ -42,7 +40,7 @@ return [
 ];
 ```
 
-A file can return only the `up` callback, then the migration can't be reverted:
+A file can return only `up`, and then can't be reverted:
 
 ```php
 <?php
@@ -52,13 +50,13 @@ return function ($db) {
 };
 ```
 
-Versions are sorted using the [natural order](https://www.php.net/manual/en/function.strnatcmp.php), timestamps keep the order even when migrations are written in parallel branches.
+Versions are sorted in [natural order](https://www.php.net/manual/en/function.strnatcmp.php): timestamps keep the order across parallel branches.
 
 ## Applying the migrations
 
 ### From the command line
 
-A [[CLI Usage]] script applies, reverts and lists the migrations.
+A [[CLI Usage]] script applies, reverts and lists migrations.
 
 `bin/migrate.php`:
 
@@ -98,7 +96,7 @@ $ php bin/migrate.php rollback
 
 ### From a protected route
 
-On hostings without a command line (see [[When to use crystal]]), use a route reserved to the administrators, and remove it afterwards:
+Without a command line (see [[When to use crystal]]), use a route for administrators and remove it afterwards:
 
 ```php
 $mf->get('/admin/migrate', $mf('middleware')->wrap(function ($migrations) {
@@ -123,7 +121,7 @@ $migrations->applied();                              // applied versions
 $migrations->pending();                              // pending versions
 ```
 
-A `RuntimeException` is thrown when reverting a migration without the `down` callback, or a migration not registered anymore.
+Reverting a migration without `down`, or one no longer registered, throws `RuntimeException`.
 
 ### Migrations without files
 
@@ -145,6 +143,6 @@ $migrations->setTable('my_migrations');
 
 ## Failures
 
-Each migration runs in a [transaction](Database#transactions): if the callback throws, the changes are reverted, the migration isn't marked as applied and the exception is thrown again, stopping the next migrations.
+Each migration runs in a [transaction](Database#transactions): if it throws, the changes are reverted, the migration isn't marked as applied and the exception stops the next ones.
 
-Some databases (e.g. MySQL) [implicitly commit](https://dev.mysql.com/doc/refman/8.0/en/implicit-commit.html) the transaction when a schema statement like `CREATE TABLE` is executed: the changes made before the failure can't be reverted, so prefer one schema change per migration.
+MySQL and some other databases [implicitly commit](https://dev.mysql.com/doc/refman/8.0/en/implicit-commit.html) on statements like `CREATE TABLE`, so changes before a failure can't be reverted: prefer one schema change per migration.

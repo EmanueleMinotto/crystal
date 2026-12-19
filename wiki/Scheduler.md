@@ -1,9 +1,9 @@
-The `scheduler` service runs recurring tasks, like cleaning the old sessions every night or processing the [[Queue]] every minute.
-The server only needs **one** cron entry, the tasks are defined in your code, so they're versioned with the application.
+The `scheduler` service runs recurring tasks, like cleaning old sessions every night or processing the [[Queue]] every minute.
+The server needs **one** cron entry; the tasks live in your code, versioned with the application.
 
 ## Defining the tasks
 
-`add($name, $expression, $callback)` registers a task, `run()` runs the ones due in the current minute.
+`add($name, $expression, $callback)` registers a task, and `run()` runs those due in the current minute.
 
 `bin/schedule.php`:
 
@@ -35,7 +35,7 @@ $mf(function () use ($scheduler) {
 });
 ```
 
-Then ask cron to start the script every minute:
+Then have cron start the script every minute:
 
 ```
 * * * * * php /var/www/app/bin/schedule.php
@@ -62,15 +62,15 @@ Each field is:
 -   a step, like `*/15` (every 15), `0-30/10` (0, 10, 20 and 30) or `5/20` (from 5, every 20)
 
 Examples: `*/5 * * * *` every five minutes, `0 9-17 * * 1-5` at the start of every working hour, `0 0 1,15 * *` on the 1st and the 15th.
-Like cron does, when both the day of the month and the day of the week are set (like `0 12 13 * 5`) the task runs when **either** matches.
+As in cron, when both day of the month and day of the week are set (`0 12 13 * 5`), the task runs when **either** matches.
 
 The aliases are `@hourly` (`0 * * * *`), `@daily` (`0 0 * * *`), `@weekly` (`0 0 * * 0`), `@monthly` (`0 0 1 * *`) and `@yearly` (`0 0 1 1 *`).
-An invalid expression, or a name already used, throws an `InvalidArgumentException` when the task is added.
+An invalid expression or a name already used throws `InvalidArgumentException` when the task is added.
 
 ## Failures
 
-An exception in a task doesn't stop the other ones: it's reported by the [[Errors]] service (so it's logged) and `run()` returns it.
-`run()` returns the tasks it ran: the name is the key, the value is `null` when the task ended and the exception when it threw.
+An exception doesn't stop the other tasks: [[Errors]] reports it (so it's logged) and `run()` returns it.
+`run()` returns the tasks it ran, by name: `null` when the task ended, the exception when it threw.
 
 ```php
 foreach ($scheduler->run() as $name => $exception) {
@@ -82,8 +82,8 @@ foreach ($scheduler->run() as $name => $exception) {
 
 ## Details
 
--   times are in the default timezone of PHP: set it with `date_default_timezone_set()` (cron uses the timezone of the server instead)
--   `due($time = null)` returns the names of the tasks due in the minute of a timestamp without running them, `run($time = null)` runs them: pass a time to test the schedule
--   the tasks run one after the other in the same process, so a slow task delays the next ones: keep them short and use the [[Queue]] for the slow work
--   cron may start a script while the previous run is still going: don't schedule a task that can't run twice at the same time, or use the [[Rate Limiting]] `attempt()` as a lock
--   a minute skipped (server down) isn't run later
+-   times use PHP's default timezone (`date_default_timezone_set()`), not the server's like cron
+-   `due($time = null)` lists the tasks due in the minute of a timestamp without running them, and `run($time = null)` runs them: pass a time to test the schedule
+-   tasks run one after the other in one process: keep them short, and use the [[Queue]] for slow work
+-   cron can start a script while the previous run is still going: for tasks that can't overlap, use the [[Rate Limiting]] `attempt()` as a lock
+-   a skipped minute (server down) isn't run later

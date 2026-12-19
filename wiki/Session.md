@@ -46,11 +46,11 @@ $mf->get('/settings', function ($session) {
 });
 ```
 
-Flash values are removed when the session is used by a request after the next one, sessions without flash values aren't changed.
+Flash values are removed when a request after the next one uses the session.
 
 ### The values of a form
 
-When a form isn't valid, `flashInput()` keeps its values for the next request, so the form can be shown again with them (fields containing `password` aren't stored):
+When a form is invalid, `flashInput()` keeps its values for the next request, to show the form again with them (fields containing `password` aren't stored):
 
 ```php
 $mf->post('/contact', function ($request, $response, $session, $validator) {
@@ -81,10 +81,10 @@ $cart = $session->pull('cart', []);
 
 ## How the session works
 
--   the session is started only when needed, with `httponly` cookies, `samesite=Lax` (unless configured differently) and `secure` cookies on HTTPS
--   reading values of a request without the session cookie doesn't start it (the session would be empty), so pages checking only if the user is logged in don't create a session for each visitor
--   cookies are sent with the headers: the output of the routes is buffered, but don't print anything **before** the routes (see the [[F.A.Q.|F.A.Q.]])
--   from the command line sessions aren't used: values are kept in memory for the current execution
+-   it starts only when needed, with `httponly` cookies, `samesite=Lax` (unless configured otherwise) and `secure` on HTTPS
+-   reading a request without the session cookie doesn't start it, so pages that only check the login don't create a session per visitor
+-   cookies go out with the headers: route output is buffered, but print nothing **before** the routes (see the [[F.A.Q.|F.A.Q.]])
+-   on the command line sessions aren't used: values stay in memory
 
 The native session settings still apply, e.g. to change the name of the cookie:
 
@@ -93,4 +93,4 @@ ini_set('session.name', 'my_app');
 ini_set('session.gc_maxlifetime', '7200'); // seconds
 ```
 
-The name can have the `__Host-` prefix (`ini_set('session.name', '__Host-sid')`): the browsers then accept the cookie only over HTTPS, for the whole host and when it's set by the host itself and not by a subdomain, so don't use it for development over plain `http`.
+The name can have the `__Host-` prefix (`ini_set('session.name', '__Host-sid')`): browsers then accept the cookie only over HTTPS, for the whole host and set by the host itself, so skip it in development over plain `http`.

@@ -1,5 +1,5 @@
 The `logger` service writes messages with an interface similar to [PSR-3](https://www.php-fig.org/psr/psr-3/).
-By default messages go to the system log with [`syslog`](https://www.php.net/manual/en/function.syslog.php), see below to write them to a file.
+Messages go to the system log ([`syslog`](https://www.php.net/manual/en/function.syslog.php)) by default; see below to write to a file.
 
 ```php
 $mf->post('/orders', function ($request, $logger) {
@@ -11,7 +11,7 @@ $mf->post('/orders', function ($request, $logger) {
 
 ## Levels
 
-Each level has its method, from the most to the least severe:
+One method per level, from the most to the least severe:
 
 ```php
 $logger = $mf('logger');
@@ -28,12 +28,11 @@ $logger->debug('Query executed in {ms} ms', ['ms' => 12]);
 $logger->log('warning', 'Same as warning()');
 ```
 
-`{key}` placeholders are replaced with the values of the context, as described by [PSR-3](https://www.php-fig.org/psr/psr-3/#12-message).
-The context is logged too, so it can contain values that aren't in the message.
+`{key}` placeholders take the values of the context ([PSR-3](https://www.php-fig.org/psr/psr-3/#12-message)), and the context is logged too.
 
 ## Shared context
 
-Values added to the shared context are added to every message:
+Values in the shared context go in every message:
 
 ```php
 $logger = $mf('logger');
@@ -50,12 +49,11 @@ $logger->resetContext();                 // remove every key
 $logger->getContext();                   // the shared context
 ```
 
-The context of a message takes precedence over the shared one.
-The `tracing()` middleware of the `http` service adds `request_id` and `trace_id` to every request, see [[Middleware]].
+A message's context wins over the shared one. The `tracing()` middleware adds `request_id` and `trace_id`, see [[Middleware]].
 
 ## Writing to a file
 
-`setImplementation()` replaces `syslog`, it receives the level, the message (with the placeholders replaced) and the context (shared and local):
+`setImplementation()` replaces `syslog`: it receives the level, the message (placeholders replaced) and the context (shared and local):
 
 ```php
 $mf('logger')->setImplementation(function ($level, $message, $context) {
@@ -87,8 +85,8 @@ openlog('my-app', LOG_PID, LOG_USER);
 
 ## Errors
 
-With the [[Errors]] handling enabled, exceptions with a 5xx status code are logged with the `error` level.
-To use another logger, like Monolog, replace the service (see [[Dependency Injection]]):
+With [[Errors]] enabled, 5xx exceptions are logged as `error`.
+To use another logger like Monolog, replace the service (see [[Dependency Injection]]):
 
 ```php
 $mf('logger', $monolog);
