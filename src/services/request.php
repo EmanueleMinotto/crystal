@@ -223,7 +223,16 @@ $deps['request'] = new class ($deps) {
         $validator = $this->deps['validator'];
         $validator = is_callable($validator) ? call_user_func($validator) : $validator;
 
-        return $validator->validate(array_replace($this->query(), $this->input()), $rules, $messages);
+        $data = array_replace($this->query(), $this->input());
+
+        // uploaded files are validated only when asked, with the `file` rule
+        foreach ($rules as $field => $fieldRules) {
+            if (is_array($fieldRules) && (in_array('file', $fieldRules, true) || isset($fieldRules['file'])) && !is_null($this->file((string) $field))) {
+                $data[$field] = $this->file((string) $field);
+            }
+        }
+
+        return $validator->validate($data, $rules, $messages);
     }
 
     /**

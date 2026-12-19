@@ -98,6 +98,47 @@ So optional fields don't need other rules.
 | `'regex' => '/^[a-z]+$/'` | matches the regular expression |
 | `'same' => 'field'` | equal to another field |
 | `confirmed` | equal to the `<field>_confirmation` field |
+| `'unique' => ['users', 'email']` | no row of the table has this value in the column, see below |
+| `'exists' => ['roles', 'id']` | a row of the table has this value in the column |
+| `'file' => ['max_size' => 1048576]` | a valid uploaded file, see below |
+
+### Database rules
+
+`unique` and `exists` use the [[Database]] service. The parameter is `[table, column]`, the column is the name of the field when only the table is given (`'unique' => 'users'`).
+The value is always a query parameter, never part of the SQL.
+
+```php
+// creating a user
+'email' => ['required', 'email', 'unique' => ['users', 'email']],
+
+// updating the user 42: its own email is valid
+'email' => ['required', 'email', 'unique' => ['users', 'email', 42]],
+
+// the ignored row is found with another column (`id` by default)
+'email' => ['unique' => ['users', 'email', $uuid, 'uuid']],
+
+'role_id' => ['required', 'exists' => ['roles', 'id']],
+```
+
+-   table and column names must come from your code, not from the user: they are quoted, but the rule isn't meant to validate arbitrary names
+-   the comparison follows the collation of the database (`alice@example.com` and `Alice@example.com` are the same in a default MySQL table)
+-   a unique index is still needed: two simultaneous requests can pass the rule, the database must refuse the second one
+
+### Files
+
+The `file` rule checks an uploaded file like `$mf('upload')->check()` does, with the same options (`max_size`, `types`, `extensions`, see [[Upload]]): the type is detected from the content, executable extensions are always refused.
+`$request->validate()` adds the files of the fields having the rule, they are ignored otherwise:
+
+```php
+$data = $request->validate([
+    'title' => ['required', 'max' => 100],
+    'avatar' => ['required', 'file' => ['max_size' => 1048576, 'types' => ['image/*']]],
+]);
+
+$mf('upload')->store($data['avatar'], __DIR__.'/storage/avatars');
+```
+
+A form without a selected file is empty: valid unless `required`. With `$mf('validator')` the files must be part of the data (`$request->file('avatar')`). Only top level fields of the request are supported.
 
 ## Custom rules
 
