@@ -256,7 +256,7 @@ $mf->post('/webhooks/orders', $mf('middleware')->wrap(function ($request, $respo
 }, $http->webhook($secret)));
 ```
 
--   the timestamp must be within 5 minutes of the time of the server (`tolerance` option), so a request that was intercepted can't be sent again later; an attacker could still send it again inside that time, so process each `webhook_id` once, like the [[Cookbook Webhook]] does with the events
+-   the timestamp must be within 5 minutes of the time of the server (`tolerance` option), so a request that was intercepted can't be sent again later; an attacker could still send it again inside that time, so process each `webhook_id` once, like the [webhook cookbook](Cookbook-Webhook) does with the events
 -   `webhook-signature` can have more signatures separated by spaces (`v1,...`), while the secret is rotated
 -   the secret is Base64, with or without the `whsec_` prefix; `$http->webhookSecret()` generates a new one and the middleware throws an `InvalidArgumentException` when it isn't Base64
 -   `$http->signWebhook($secret, $body)` returns the three headers of a webhook to send, for the tests of the endpoints or for crystal applications sending webhooks (the options are `id` and `timestamp`)
