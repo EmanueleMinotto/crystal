@@ -1,4 +1,4 @@
-Contributes must follow these rules:
+Contributions must follow these rules:
 
 -   no vendors code, no namespaces, no global variables, new functions nor new classes (yes, I know, it's hard)
 -   every PHP functionality must be included in the `crystal.php` file
