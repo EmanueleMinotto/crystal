@@ -5,7 +5,7 @@ This page shows what happens inside, from the source files to a response, so tha
 
 `crystal.php` is never edited by hand: it's built from the `src` directory by `composer build`.
 
-![src/main.php, the autoloader and polyfills and the services are pasted by build.php into crystal.php, which minify.php shrinks into crystal.min.php](https://raw.githubusercontent.com/wiki/EmanueleMinotto/crystal/images/internals-build.svg)
+![src/main.php, the autoloader and polyfills and the services are pasted by build.php into crystal.php, which minify.php shrinks into crystal.min.php](images/internals-build.svg)
 
 -   `src/main.php` is the template: the anonymous class with the routing code, and three placeholders (`### AUTOLOADER ###`, `### POLYFILLS ###`, `### SERVICES ###`)
 -   `src/build.php` replaces the placeholders with the content of `src/autoloader.php`, `src/polyfills/*.php` and `src/services/*.php` (sorted by name, so the output doesn't depend on the filesystem)
@@ -18,7 +18,7 @@ The tests run against `crystal.php`, so run `composer check` (build and tests) b
 
 A crystal application doesn't have a front controller loop: `index.php` defines routes, and the routes are answered when the script ends.
 
-![The route is compiled and matched while index.php runs, then dispatch, argument injection, the callback and the response run as shutdown functions](https://raw.githubusercontent.com/wiki/EmanueleMinotto/crystal/images/internals-request.svg)
+![The route is compiled and matched while index.php runs, then dispatch, argument injection, the callback and the response run as shutdown functions](images/internals-request.svg)
 
 **1. While `index.php` runs.** `$mf->get($regex, $callback)` (and `post()`, `put()`, ...) calls `$mf()` with the method:
 
@@ -35,7 +35,7 @@ Routes that don't match cost a regular expression and nothing else.
 -   the arguments are the values of the URL (a non-numeric value for an `int` or `float` parameter is a `404` when the [[Errors]] service is enabled); the parameters that aren't in the URL receive the service with the same name (`$database`, `$request`) or, for classes, an instance made by the container (see [[Dependency Injection]])
 -   the callback can print, or return an array or a `JsonSerializable` object (sent as JSON), or a response (see [[Request Response]]); the first response sent wins and the next routes are skipped
 -   when the callback throws, the output is dropped and the [[Errors]] service (if enabled) renders the error response, otherwise the exception is thrown as it is
--   a last function, `finalize`, answers the requests that matched nothing: a `404`/`405` from the errors service, or the preflight of [[CORS]] for `OPTIONS` requests
+-   `finalize` is queued with the first route, so it runs first: it only acts when nothing matched, answering with a `404`/`405` from the errors service, or with the preflight of [[CORS]] for `OPTIONS` requests
 
 ### Priorities and first match
 
@@ -55,9 +55,9 @@ When `$_SERVER['REQUEST_URI']` is empty the same object is used by scripts: the 
 
 Everything that isn't routing is a service, and all the services live in a single array, `$deps`, shared by reference.
 
-![$mf('name') goes through the container to the $deps array, which holds the 27 built-in services and the ones defined by the application; route callbacks get their parameters from the same array](https://raw.githubusercontent.com/wiki/EmanueleMinotto/crystal/images/internals-deps.svg)
+![$mf('name') goes through the container to the $deps array, which holds the built-in services and the ones defined by the application; route callbacks get their parameters from the same array](images/internals-deps.svg)
 
--   each file of `src/services` assigns an anonymous class to `$deps['name']` when `crystal.php` is required, and the classes that need other services receive `$deps` by reference: they look for a service when they use it, not when they are created
+-   each file of `src/services` assigns an object (or a factory returning one) to `$deps['name']` when `crystal.php` is required, and the classes that need other services receive `$deps` by reference: they look for a service when they use it, not when they are created
 -   `$mf('name')` returns the service: callables are factories and are invoked, objects are returned as they are (with the `container` service, which implements `get()`, `set()`, `has()`, `share()`, `alias()` and `make()`)
 -   `$mf('name', $value)` defines a service or a setting, replacing the built-in one with the same name: the services are replaceable because nobody keeps a reference to them, they're always looked up in the array
 -   `share()` wraps a factory so it runs once, and `make()` builds a class resolving the type of its constructor parameters from the container (and stores the instance under the name of the class)
