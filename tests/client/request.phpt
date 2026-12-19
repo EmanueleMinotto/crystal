@@ -19,13 +19,22 @@ $mf(function () use ($mf) {
     $port = (int) substr(strrchr(stream_socket_get_name($socket, false), ':'), 1);
     fclose($socket);
 
-    // the server logs on the error output once it's listening
     $process = proc_open(
         escapeshellarg(PHP_BINARY).' -S 127.0.0.1:'.$port.' '.escapeshellarg(__DIR__.'/fixtures/server.php'),
-        [1 => ['file', '/dev/null', 'w'], 2 => ['pipe', 'w']],
+        [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
         $pipes
     );
-    fgets($pipes[2]);
+
+    // wait up to 10 seconds for the server, the probe connection is closed at once
+    for ($i = 0; $i < 100; $i++) {
+        if ($probe = @fsockopen('127.0.0.1', $port)) {
+            fclose($probe);
+            break;
+        }
+
+        usleep(100000);
+    }
+
     $client = $mf('client');
     $base = 'http://127.0.0.1:'.$port;
 
