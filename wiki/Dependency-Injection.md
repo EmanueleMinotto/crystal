@@ -143,6 +143,7 @@ $report = $mf('container')->make(Report::class); // receives a FileCache
 | `database` | PDO helpers, see [[Database]] |
 | `errors` | error pages, see [[Errors]] |
 | `http` | maintenance, compression, cache, security headers, idempotency, tracing, deprecation and webhook middlewares, see [[Middleware]] |
+| `ids` | UUID and ULID identifiers, see [[Identifiers]] |
 | `limiter` | rate limiting, see [[Rate Limiting]] |
 | `listener` | events, see [[Event Listener]] |
 | `logger` | logs, see [[Logger]] |

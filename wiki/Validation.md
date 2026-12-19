@@ -93,6 +93,7 @@ So optional fields don't need other rules.
 | `boolean` | `true`, `false`, `0`, `1`, `'0'`, `'1'`, `'true'`, `'false'` |
 | `email`, `url`, `ip` | validated with [filter_var](https://www.php.net/manual/en/function.filter-var.php) |
 | `date`, `'date' => 'Y-m-d'` | any date accepted by `strtotime`, or a date in the given format |
+| `uuid`, `'uuid' => 7`, `'uuid' => [4, 7]`, `ulid` | a UUID ([RFC 9562](https://www.rfc-editor.org/rfc/rfc9562)) of any version or of the given ones, a ULID, see [[Identifiers]] |
 | `'min' => 3`, `'max' => 3`, `'between' => [2, 5]` | characters of strings, items of arrays, value of numbers (or of `integer`/`numeric` fields) |
 | `'in' => ['a', 'b']` | one of the values, compared as strings |
 | `'regex' => '/^[a-z]+$/'` | matches the regular expression |
