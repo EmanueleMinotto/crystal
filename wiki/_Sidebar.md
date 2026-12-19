@@ -25,6 +25,7 @@
 -   [[Configuration]]
 -   [[Event Listener]]
 -   [[Logger]]
+-   [[Identifiers]]
 -   [[Autoloader]]
 
 **Internals**

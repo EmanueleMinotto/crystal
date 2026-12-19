@@ -63,6 +63,8 @@ $deps['validator'] = new class ($deps) {
         'url' => 'The :field field must be a valid URL.',
         'ip' => 'The :field field must be a valid IP address.',
         'date' => 'The :field field must be a valid date.',
+        'uuid' => 'The :field field must be a valid UUID.',
+        'ulid' => 'The :field field must be a valid ULID.',
         'min' => 'The :field field must be at least :param.',
         'max' => 'The :field field must not be greater than :param.',
         'between' => 'The :field field must be between :min and :max.',
@@ -407,6 +409,12 @@ $deps['validator'] = new class ($deps) {
                 $date = DateTime::createFromFormat('!'.$param, $value);
 
                 return false !== $date && $date->format($param) === $value;
+
+            case 'uuid':
+                return $this->service('ids')->isUuid($value, $param);
+
+            case 'ulid':
+                return $this->service('ids')->isUlid($value);
 
             case 'min':
             case 'max':
