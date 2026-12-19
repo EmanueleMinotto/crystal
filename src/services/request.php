@@ -253,9 +253,7 @@ $deps['request'] = new class ($deps) {
             return false;
         }
 
-        json_decode($this->body());
-
-        return JSON_ERROR_NONE !== json_last_error();
+        return !json_validate($this->body());
     }
 
     /**
@@ -617,7 +615,7 @@ $deps['request'] = new class ($deps) {
             $bytes = intdiv($bits, 8);
             $mask = (0xff << (8 - $bits % 8)) & 0xff;
 
-            if (substr($address, 0, $bytes) !== substr($network, 0, $bytes)) {
+            if (0 !== strncmp($address, $network, $bytes)) {
                 continue;
             }
 

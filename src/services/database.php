@@ -422,7 +422,7 @@ $deps['database'] = new class () {
             {
                 $row = $this->select($column)->first();
 
-                return is_null($row) ? null : reset($row);
+                return is_null($row) ? null : array_first($row);
             }
 
             /**

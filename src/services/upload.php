@@ -174,8 +174,8 @@ $deps['upload'] = new class () {
 
             $allowed = array_any($options['types'], function ($pattern) use ($type) {
                 // "image/*" allows every image
-                return '*' === substr($pattern, -1)
-                    ? 0 === strpos((string) $type, substr($pattern, 0, -1))
+                return str_ends_with($pattern, '*')
+                    ? str_starts_with((string) $type, substr($pattern, 0, -1))
                     : $type === $pattern;
             });
 

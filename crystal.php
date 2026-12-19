@@ -144,6 +144,27 @@ if (!function_exists('array_find')) {
 // @codeCoverageIgnoreEnd
 
 /**
+ * Polyfill for array_first() function (PHP < 8.5).
+ *
+ * @see https://www.php.net/manual/en/function.array-first.php
+ */
+// @codeCoverageIgnoreStart
+if (!function_exists('array_first')) {
+    /**
+     * Returns the first value of the array.
+     *
+     * @param  array $array Array to read
+     * @return mixed The first value, null for an empty array
+     */
+    function array_first(array $array)
+    {
+        // $array is a copy: moving its internal pointer has no side effects
+        return [] === $array ? null : reset($array);
+    }
+}
+// @codeCoverageIgnoreEnd
+
+/**
  * Polyfill for array_is_list() function (PHP < 8.1).
  *
  * Checks if an array's keys are consecutive numbers starting from 0.
@@ -224,6 +245,30 @@ if (!function_exists('is_iterable')) {
 // @codeCoverageIgnoreEnd
 
 /**
+ * Polyfill for json_validate() function (PHP < 8.3).
+ *
+ * @see https://www.php.net/manual/en/function.json-validate.php
+ */
+// @codeCoverageIgnoreStart
+if (!function_exists('json_validate')) {
+    /**
+     * Checks if a string contains valid JSON.
+     *
+     * @param  string $json  String to check
+     * @param  int    $depth Maximum nesting depth
+     * @param  int    $flags Only JSON_INVALID_UTF8_IGNORE is supported
+     * @return bool
+     */
+    function json_validate($json, $depth = 512, $flags = 0)
+    {
+        json_decode($json, false, $depth, $flags);
+
+        return JSON_ERROR_NONE === json_last_error();
+    }
+}
+// @codeCoverageIgnoreEnd
+
+/**
  * Polyfill for str_contains() function (PHP < 8.0).
  *
  * @see https://www.php.net/manual/en/function.str-contains.php
@@ -240,6 +285,27 @@ if (!function_exists('str_contains')) {
     function str_contains($haystack, $needle)
     {
         return '' === $needle || false !== strpos($haystack, $needle);
+    }
+}
+// @codeCoverageIgnoreEnd
+
+/**
+ * Polyfill for str_ends_with() function (PHP < 8.0).
+ *
+ * @see https://www.php.net/manual/en/function.str-ends-with.php
+ */
+// @codeCoverageIgnoreStart
+if (!function_exists('str_ends_with')) {
+    /**
+     * Checks if a string ends with a given substring.
+     *
+     * @param  string $haystack String to search in
+     * @param  string $needle   Substring to search for
+     * @return bool   True if $haystack ends with $needle (always true for an empty $needle)
+     */
+    function str_ends_with($haystack, $needle)
+    {
+        return '' === $needle || ('' !== $haystack && 0 === substr_compare($haystack, $needle, -strlen($needle)));
     }
 }
 // @codeCoverageIgnoreEnd
@@ -2958,7 +3024,7 @@ return new class () {
                 foreach ($raw as $line) {
                     $line = trim($line);
 
-                    if (0 === stripos($line, 'HTTP/')) {
+                    if (0 === strncasecmp($line, 'HTTP/', 5)) {
                         // a new response, after a redirect
                         $headers = [];
                         $status = preg_match('~^HTTP/\S+\s+(\d{3})~i', $line, $match) && ($status < 1 || !function_exists('curl_init')) ? (int) $match[1] : $status;
@@ -4378,7 +4444,7 @@ return new class () {
                     {
                         $row = $this->select($column)->first();
 
-                        return is_null($row) ? null : reset($row);
+                        return is_null($row) ? null : array_first($row);
                     }
 
                     /**
@@ -8194,9 +8260,7 @@ return new class () {
                     return false;
                 }
 
-                json_decode($this->body());
-
-                return JSON_ERROR_NONE !== json_last_error();
+                return !json_validate($this->body());
             }
 
             /**
@@ -8558,7 +8622,7 @@ return new class () {
                     $bytes = intdiv($bits, 8);
                     $mask = (0xff << (8 - $bits % 8)) & 0xff;
 
-                    if (substr($address, 0, $bytes) !== substr($network, 0, $bytes)) {
+                    if (0 !== strncmp($address, $network, $bytes)) {
                         continue;
                     }
 
@@ -9308,20 +9372,10 @@ return new class () {
                         return;
                     }
 
-                    fseek($handle, $this->part[0]);
-                    $left = $this->part[1] - $this->part[0] + 1;
+                    $output = fopen('php://output', 'wb');
 
-                    while ($left > 0 && !feof($handle)) {
-                        $chunk = fread($handle, min(8192, $left));
-
-                        if (false === $chunk || '' === $chunk) {
-                            break;
-                        }
-
-                        echo $chunk;
-                        $left -= strlen($chunk);
-                    }
-
+                    stream_copy_to_stream($handle, $output, $this->part[1] - $this->part[0] + 1, $this->part[0]);
+                    fclose($output);
                     fclose($handle);
                 }
 
@@ -10985,8 +11039,8 @@ return new class () {
 
                     $allowed = array_any($options['types'], function ($pattern) use ($type) {
                         // "image/*" allows every image
-                        return '*' === substr($pattern, -1)
-                            ? 0 === strpos((string) $type, substr($pattern, 0, -1))
+                        return str_ends_with($pattern, '*')
+                            ? str_starts_with((string) $type, substr($pattern, 0, -1))
                             : $type === $pattern;
                     });
 

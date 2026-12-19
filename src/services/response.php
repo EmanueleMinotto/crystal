@@ -715,20 +715,10 @@ $deps['response'] = function () use (&$deps) {
                 return;
             }
 
-            fseek($handle, $this->part[0]);
-            $left = $this->part[1] - $this->part[0] + 1;
+            $output = fopen('php://output', 'wb');
 
-            while ($left > 0 && !feof($handle)) {
-                $chunk = fread($handle, min(8192, $left));
-
-                if (false === $chunk || '' === $chunk) {
-                    break;
-                }
-
-                echo $chunk;
-                $left -= strlen($chunk);
-            }
-
+            stream_copy_to_stream($handle, $output, $this->part[1] - $this->part[0] + 1, $this->part[0]);
+            fclose($output);
             fclose($handle);
         }
 
