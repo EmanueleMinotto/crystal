@@ -26,6 +26,14 @@ $mf('router')->group('/api', function ($route) {
 ```
 
 Responses have the `X-RateLimit-Limit` and `X-RateLimit-Remaining` headers.
+The fourth argument has options: `headers` chooses the format of the headers, a list of `legacy` (the ones above, the default) and `standard`, and `name` is the identifier of the policy in the standard headers (`default`).
+
+```php
+$limiter->middleware(100, 60, null, ['headers' => ['legacy', 'standard'], 'name' => 'api']);
+```
+
+The `standard` headers are the ones of the IETF draft [RateLimit header fields for HTTP](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/), which isn't an RFC yet and changed between its revisions: the policy of the quota and the available requests with the seconds before the window ends, like `RateLimit-Policy: "api";q=100;w=60` and `RateLimit: "api";a=99;w=42`.
+Keep `legacy` too until your clients are ready for them.
 When the limit is reached, the route isn't invoked and a 429 response is returned with the `Retry-After` header (seconds before the window ends).
 The 429 response is rendered by the [[Errors]] service, so it's JSON when the client asks for it and it can be customized with `setRenderer()`.
 
