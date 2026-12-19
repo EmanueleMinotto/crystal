@@ -26,6 +26,10 @@
 -   [[Logger]]
 -   [[Autoloader]]
 
+**Internals**
+
+-   [[How it works]]
+
 **Data**
 
 -   [[Database]]

@@ -23,6 +23,7 @@ The [website](https://emanueleminotto.github.io/crystal/) is a short introductio
 -   [[Getting Started]]: from an empty directory to a small application with a JSON API, a database and an HTML page
 -   [[Cookbook]]: complete applications to copy, like a JSON API, a website with login and a contact form
 -   [[Routing]]: paths, parameters, methods, groups and named routes
+-   [[How it works]]: how crystal is built and how a request is handled, with diagrams
 
 ## Features
 
