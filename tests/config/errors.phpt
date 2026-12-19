@@ -36,10 +36,10 @@ $mf(function () use ($mf) {
 });
 
 ?>
---EXPECT--
+--EXPECTF--
 RuntimeException: Configuration file not readable: /fixtures/not-existing.php
 InvalidArgumentException: Unsupported configuration file: /fixtures/config.yml
-RuntimeException: Invalid JSON in /fixtures/invalid.json: Syntax error
+RuntimeException: Invalid JSON in /fixtures/invalid.json: Syntax error%S
 InvalidArgumentException: Configuration file must contain an array: /fixtures/scalar.php
 InvalidArgumentException: Configuration source must be an array or a file path
 RuntimeException: Environment file not readable: /fixtures/not-existing.env

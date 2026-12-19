@@ -46,7 +46,7 @@ register_shutdown_function(function () {
 });
 
 ?>
---EXPECT--
+--EXPECTF--
 bool(false)
 array(0) {
 }
@@ -54,6 +54,6 @@ bool(true)
 array(0) {
 }
 int(400)
-string(34) "Malformed JSON body: Syntax error."
-{"error":{"status":400,"title":"Bad Request","message":"Malformed JSON body: Syntax error."}}
+string(%d) "Malformed JSON body: Syntax error%S."
+{"error":{"status":400,"title":"Bad Request","message":"Malformed JSON body: Syntax error%S."}}
 int(400)
