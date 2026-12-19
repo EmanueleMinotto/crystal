@@ -29,11 +29,11 @@ The [website](https://emanueleminotto.github.io/crystal/) is a short introductio
 
 | Area | Pages |
 | --- | --- |
-| Routing and HTTP | [[Routing]] (regular expressions, placeholders, groups, named routes), [[Request Response]] (JSON, `201`/`204` helpers, file downloads, `ETag`), [[Middleware]] (maintenance, gzip, HTTP cache, security headers, idempotent requests, tracing, deprecated routes, signed webhooks), [[Errors]] (error pages, 404, 405, Problem Details), [[CORS]], [[CLI Usage]], [[Queue]] (background jobs with retries), [[Scheduler]] (cron expressions), [[Upload]] (safe file uploads), [[Client]] (requests to other servers), [[Site Files]] (health check, `security.txt`, `robots.txt`, sitemap) |
+| Routing and HTTP | [[Routing]] (regular expressions, placeholders, groups, named routes), [[Request Response]] (JSON, `201`/`204` helpers, file downloads, conditional requests, byte ranges, content negotiation, request IDs, cookie prefixes), [[Middleware]] (maintenance, gzip, HTTP cache, security headers, idempotent requests, tracing, deprecated routes, signed webhooks), [[Errors]] (error pages, 404, 405, Problem Details), [[CORS]], [[CLI Usage]], [[Queue]] (background jobs with retries), [[Scheduler]] (cron expressions), [[Upload]] (safe file uploads), [[Client]] (requests to other servers), [[Site Files]] (health check, `security.txt`, `robots.txt`, sitemap) |
 | Services | [[Dependency Injection]] (PSR-11-like container with autowiring) and settings, [[Configuration]] (`.env` files), [[Event Listener]], [[Logger]] (PSR-3-like), [[Identifiers]] (UUID v4/v7, ULID), [[Autoloader]] (PSR-0) |
-| Data | [[Database]] (PDO CRUD helpers, query builder, transactions), [[Migrations]], [[Pagination]] (with the `Link` header), [[Validation]] (nested fields, `unique`, `exists` and file rules), [[Cache]] (APCu, array, filesystem, database, Memcached, Redis, chains) |
+| Data | [[Database]] (PDO CRUD helpers, query builder, transactions), [[Migrations]], [[Pagination]] (with the `Link` header), [[Validation]] (nested fields, `unique`, `exists`, file, date, UUID and ULID rules), [[Cache]] (APCu, array, filesystem, database, Memcached, Redis, chains) |
 | Pages and emails | [[Template Engine]] (plain PHP, layouts and sections), [[Mailer]] (`mail()` or SMTP) |
-| Security | [[Session]] (hardened cookies), [[Authentication]] (password hashing, gates, throttling, remember-me, API tokens, TOTP two-factor codes), [[CSRF]], [[Rate Limiting]] |
+| Security | [[Session]] (hardened cookies), [[Authentication]] (password hashing, gates, throttling, remember-me, API tokens, TOTP two-factor codes), [[CSRF]], [[Rate Limiting]] (with the standard `RateLimit` headers) |
 
 ## Choosing crystal
 
