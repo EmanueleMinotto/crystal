@@ -87,7 +87,7 @@ $database = main('database');
 
 ## Which PHP versions are supported?
 
-Every version from PHP 7.0 to PHP 8.5, all of them are tested by the continuous integration.
+Every version from PHP 7.0 to PHP 8.6, all of them are tested by the continuous integration.
 
 ## There's a bug or I have a suggestion
 

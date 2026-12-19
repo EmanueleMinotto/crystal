@@ -5,7 +5,7 @@ See [[Comparison]] for how it compares with the other frameworks.
 
 -   **Free and shared hosting with only FTP**: no SSH, no Composer, no CLI. Crystal is one file to upload, see [InfinityFree](#infinityfree) and the [other hostings](#other-hostings) below.
 -   **Hosting with a file (inode) limit**: one file instead of the thousands installed in `vendor/` by full-stack frameworks.
--   **Old PHP versions**: it runs on PHP 7.0 to 8.5, useful on legacy servers that can't be upgraded yet.
+-   **Old PHP versions**: it runs on PHP 7.0 to 8.6, useful on legacy servers that can't be upgraded yet.
 -   **Small websites and prototypes**: landing pages, portfolios, contact forms, small blogs, admin panels, hackathons.
 -   **Internal tools**: dashboards, small CRUD applications, webhooks receivers on a server you control.
 -   **Adding routes to an existing PHP application**: `require` one file in a legacy project, without restructuring it.
