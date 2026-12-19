@@ -105,6 +105,24 @@ $mf->get('/posts/{id:[0-9]+}', function (int $id, $request, $response, $database
 -   `language()` matches `it` with `it-IT` and the other way round (the client asking for `pt-BR` gets `pt` when it's the only Portuguese available), `q=0` excludes a language, and the second argument is the language returned when none is acceptable (the first one by default)
 -   the caches must know that the response depends on those headers: `$response->vary('Accept', 'Accept-Language')` adds them to the `Vary` header, without repeating names
 
+### Request identifiers and tracing
+
+`$request->id()` identifies the request: the `X-Request-Id` header when the client or the proxy sends a valid one (up to 128 letters, digits and `._~:@/+=-`), a new random one otherwise, always the same during the request.
+`$request->trace()` reads the `traceparent` header of the [W3C Trace Context](https://www.w3.org/TR/trace-context/): an array with `version`, `trace_id`, `parent_id`, `flags` and `sampled`, or `null` when it's missing or invalid.
+`$request->traceparent()` is the header to send to the other servers, with the trace of the request (or a new one) and a new span:
+
+```php
+$mf->get('/report', function ($request, $client) {
+    $response = $client->get('https://api.example.com/data', [
+        'headers' => ['traceparent' => $request->traceparent(), 'X-Request-Id' => $request->id()],
+    ]);
+
+    return $response->json();
+});
+```
+
+The `tracing()` middleware of the `http` service sends the identifier back in the `X-Request-Id` header and adds `request_id` and `trace_id` to the shared context of the [[Logger]], see [[Middleware]].
+
 ### Attributes
 
 Attributes share values between [[Middleware]] and callbacks:

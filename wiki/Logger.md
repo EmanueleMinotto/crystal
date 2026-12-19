@@ -38,7 +38,7 @@ Values added to the shared context are added to every message:
 ```php
 $logger = $mf('logger');
 
-$logger->addContext('request_id', bin2hex(random_bytes(8)));
+$logger->addContext('request_id', $mf('request')->id());
 
 $logger->info('Page viewed'); // context: ['request_id' => '...']
 ```
@@ -51,6 +51,7 @@ $logger->getContext();                   // the shared context
 ```
 
 The context of a message takes precedence over the shared one.
+The `tracing()` middleware of the `http` service adds `request_id` and `trace_id` to every request, see [[Middleware]].
 
 ## Writing to a file
 

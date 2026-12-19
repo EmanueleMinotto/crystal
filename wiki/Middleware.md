@@ -107,7 +107,7 @@ See [[Authentication]], [[CSRF]] and [[Rate Limiting]].
 
 ## HTTP middlewares
 
-The `http` service has five middlewares for the HTTP side of an application:
+The `http` service has six middlewares for the HTTP side of an application:
 
 `index.php`:
 
@@ -205,6 +205,20 @@ curl -X POST localhost:8080/orders -H 'Idempotency-Key: 8e03978e-40d5-43e8-bc93-
 -   responses with a `5xx` status and exceptions aren't stored, so the client can retry; every other status is
 -   only the status, headers and body are stored: cookies and files aren't
 -   the responses are stored with the [[Cache]], which must be shared between requests (not the `array` driver), and keys are checked without locks: two simultaneous requests with the same key could both run
+
+### `tracing()`
+
+Identifies every request, to follow it in the logs of all the servers involved: the identifier of the request (`$request->id()`, see [[Request Response]]) is sent in the `X-Request-Id` header of the response, unless the callback set it, and `request_id` and the `trace_id` of the W3C Trace Context (`traceparent` header) are added to the shared context of the [[Logger]].
+
+```php
+$mf('logger')->setImplementation(function ($level, $message, $context) {
+    error_log(sprintf('[%s] %s %s', $level, $message, json_encode($context)));
+});
+
+$mf->get('/', $mf('middleware')->wrap(function ($logger) {
+    $logger->info('Home viewed'); // context: request_id and trace_id
+}, $http->tracing()));
+```
 
 ### `cache($seconds = 0, $public = true, $etag = true)`
 

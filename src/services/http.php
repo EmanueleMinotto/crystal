@@ -2,7 +2,7 @@
 
 /**
  * Middlewares for the HTTP side of an application: maintenance mode,
- * gzip compression, HTTP caching, security headers and idempotent requests.
+ * gzip compression, HTTP caching, security headers, idempotent requests and request tracing.
  *
  * They're used like the other middlewares (see the middleware service):
  *
@@ -360,6 +360,32 @@ $deps['http'] = new class ($deps) {
             ], max(1, $ttl));
 
             return $response;
+        };
+    }
+
+    /**
+     * Middleware identifying the requests, to follow them in the logs of the servers involved:
+     * the identifier (see `id()` of the request) is sent in the `X-Request-Id` header of the response,
+     * and it's added with the trace id of the W3C Trace Context (`traceparent` header) to the
+     * context of the logger as `request_id` and `trace_id`.
+     *
+     * @return callable
+     */
+    public function tracing()
+    {
+        return function ($request, callable $next) {
+            $id = $request->id();
+            $trace = explode('-', $request->traceparent());
+            $logger = $this->deps['logger'] ?? null;
+
+            if (is_object($logger) && method_exists($logger, 'addContext')) {
+                $logger->addContext('request_id', $id);
+                $logger->addContext('trace_id', $trace[1]);
+            }
+
+            $response = $next();
+
+            return is_null($response->header('X-Request-Id')) ? $response->setHeader('X-Request-Id', $id) : $response;
         };
     }
 
