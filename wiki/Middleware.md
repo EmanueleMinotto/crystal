@@ -107,7 +107,7 @@ See [[Authentication]], [[CSRF]] and [[Rate Limiting]].
 
 ## HTTP middlewares
 
-The `http` service has four middlewares for the HTTP side of an application:
+The `http` service has five middlewares for the HTTP side of an application:
 
 `index.php`:
 
@@ -181,6 +181,30 @@ $mf->get('/', $mf('middleware')->wrap(function ($request) {
 Use a group (see [[Routing]]) to apply it to every route.
 Exceptions are handled outside the middlewares, so the [[Errors]] pages don't get these headers: send them from the webserver too if you need them there.
 Start with a `csp_report_only` policy to see what it would block before enforcing it.
+
+### `idempotent($ttl = 86400, $options = [])`
+
+Makes the requests that create things safe to retry, like a payment or an order that the client sends twice after a timeout (IETF draft [The Idempotency-Key HTTP Header Field](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/)).
+The client sends a unique `Idempotency-Key` header: the first request runs the callback and its response is stored for `$ttl` seconds, the repeated ones receive the stored response (with `Idempotent-Replayed: true`) and the callback isn't invoked again.
+
+```php
+$mf->post('/orders', $mf('middleware')->wrap(function ($request, $database, $response) {
+    $id = $database->create('orders', $request->validate(['product' => ['required', 'string']]));
+
+    return $response->created(['id' => $id], '/orders/'.$id);
+}, $http->idempotent()));
+```
+
+```bash
+curl -X POST localhost:8080/orders -H 'Idempotency-Key: 8e03978e-40d5-43e8-bc93-6894a57f9324' -d '{"product":"book"}'
+```
+
+-   only `POST` and `PATCH` are checked (`methods` option), the others are idempotent already; requests without the header run normally, unless the `required` option is true (`400`)
+-   the same key with another body or query string is answered with `422`, and with `409` while the first request is still running (`lock` option, 60 seconds)
+-   the method and the path are part of the key; set the `scope` option, a function receiving the request and returning who owns the key (like the user id), so clients can't receive the responses of the others
+-   responses with a `5xx` status and exceptions aren't stored, so the client can retry; every other status is
+-   only the status, headers and body are stored: cookies and files aren't
+-   the responses are stored with the [[Cache]], which must be shared between requests (not the `array` driver), and keys are checked without locks: two simultaneous requests with the same key could both run
 
 ### `cache($seconds = 0, $public = true, $etag = true)`
 
