@@ -107,7 +107,7 @@ See [[Authentication]], [[CSRF]] and [[Rate Limiting]].
 
 ## HTTP middlewares
 
-The `http` service has three middlewares for the HTTP side of an application:
+The `http` service has four middlewares for the HTTP side of an application:
 
 `index.php`:
 
@@ -143,6 +143,44 @@ It adds `Content-Encoding: gzip` and `Vary: Accept-Encoding`, and leaves alone:
 
 It needs the `zlib` extension: without it nothing is compressed.
 Many webservers compress the responses by themselves (`mod_deflate`, nginx `gzip on`): enable it in one place only.
+
+### `security($options = [])`
+
+Adds the headers that make browsers safer, without touching the body:
+
+```php
+$mf->get('/', $mf('middleware')->wrap($callback, $http->security()));
+```
+
+| Option | Default | Header |
+| --- | --- | --- |
+| `nosniff` | `true` | `X-Content-Type-Options: nosniff` |
+| `referrer` | `strict-origin-when-cross-origin` | `Referrer-Policy` |
+| `frame` | `SAMEORIGIN` | `X-Frame-Options` (`DENY` or `SAMEORIGIN`) |
+| `hsts` | `15552000` | `Strict-Transport-Security` in seconds, sent on HTTPS only (RFC 6797); `subdomains` and `preload` add `includeSubDomains` and `preload` |
+| `csp` | `false` | `Content-Security-Policy`, an array of directives or a string; `csp_report_only` sends `Content-Security-Policy-Report-Only` |
+| `permissions` | `false` | `Permissions-Policy`, like `['camera' => [], 'geolocation' => ['self']]` |
+| `coop`, `corp` | `false` | `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy` |
+| `fetch_metadata` | `false` | answers `403` to cross-site requests that aren't navigations (`Sec-Fetch-*` headers) |
+
+`false` disables a header, and the headers already set by the callback are kept.
+The `{nonce}` source of a policy becomes a new `'nonce-...'` value for every request, also available as `$request->attribute('csp_nonce')` for the inline scripts of the page:
+
+```php
+$policy = $http->security([
+    'csp' => ['default-src' => ["'self'"], 'script-src' => ["'self'", '{nonce}'], 'object-src' => ["'none'"]],
+    'hsts' => 31536000,
+    'subdomains' => true,
+]);
+
+$mf->get('/', $mf('middleware')->wrap(function ($request) {
+    echo '<script nonce="', htmlspecialchars($request->attribute('csp_nonce')), '">console.log("hi")</script>';
+}, $policy));
+```
+
+Use a group (see [[Routing]]) to apply it to every route.
+Exceptions are handled outside the middlewares, so the [[Errors]] pages don't get these headers: send them from the webserver too if you need them there.
+Start with a `csp_report_only` policy to see what it would block before enforcing it.
 
 ### `cache($seconds = 0, $public = true, $etag = true)`
 

@@ -142,7 +142,7 @@ $report = $mf('container')->make(Report::class); // receives a FileCache
 | `csrf` | CSRF tokens, see [[CSRF]] |
 | `database` | PDO helpers, see [[Database]] |
 | `errors` | error pages, see [[Errors]] |
-| `http` | maintenance, compression and cache middlewares, see [[Middleware]] |
+| `http` | maintenance, compression, cache and security headers middlewares, see [[Middleware]] |
 | `limiter` | rate limiting, see [[Rate Limiting]] |
 | `listener` | events, see [[Event Listener]] |
 | `logger` | logs, see [[Logger]] |

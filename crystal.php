@@ -4938,7 +4938,7 @@ return new class () {
 
         /**
          * Middlewares for the HTTP side of an application: maintenance mode,
-         * gzip compression and HTTP caching.
+         * gzip compression, HTTP caching and security headers.
          *
          * They're used like the other middlewares (see the middleware service):
          *
@@ -5087,6 +5087,92 @@ return new class () {
             }
 
             /**
+             * Middleware adding the headers that harden the browsers' behaviour: `X-Content-Type-Options`,
+             * `Referrer-Policy`, `X-Frame-Options`, `Strict-Transport-Security` (HTTPS only), and, when
+             * requested, `Content-Security-Policy`, `Permissions-Policy`, the cross-origin policies and
+             * the Fetch Metadata resource isolation (RFC 6797, W3C CSP 3, Permissions Policy, Fetch Metadata).
+             *
+             * The headers already set by the callback are kept. A value of `false` removes a header.
+             *
+             * Options:
+             *
+             *   nosniff        bool          `X-Content-Type-Options: nosniff` (default true)
+             *   referrer       string|false  `Referrer-Policy` (default `strict-origin-when-cross-origin`)
+             *   frame          string|false  `X-Frame-Options`, `DENY` or `SAMEORIGIN` (default `SAMEORIGIN`)
+             *   hsts           int|false     seconds of `Strict-Transport-Security`, sent on HTTPS only (default 15552000)
+             *   subdomains     bool          add `includeSubDomains` to HSTS (default false)
+             *   preload        bool          add `preload` to HSTS, see hstspreload.org (default false)
+             *   csp            array|string|false  `Content-Security-Policy`, directives as `['script-src' => ["'self'", '{nonce}']]`:
+             *                                `{nonce}` becomes a new `'nonce-...'` source, also stored in the request
+             *                                attribute `csp_nonce` (default false)
+             *   csp_report_only bool         send `Content-Security-Policy-Report-Only` instead (default false)
+             *   permissions    array|string|false  `Permissions-Policy`, like `['camera' => [], 'geolocation' => ['self']]` (default false)
+             *   coop           string|false  `Cross-Origin-Opener-Policy`, like `same-origin` (default false)
+             *   corp           string|false  `Cross-Origin-Resource-Policy`, like `same-site` (default false)
+             *   fetch_metadata bool          answer 403 to cross-site requests that aren't navigations (default false)
+             *
+             * @param array $options See above
+             *
+             * @return callable
+             */
+            public function security(array $options = [])
+            {
+                $options += [
+                    'nosniff' => true,
+                    'referrer' => 'strict-origin-when-cross-origin',
+                    'frame' => 'SAMEORIGIN',
+                    'hsts' => 15552000,
+                    'subdomains' => false,
+                    'preload' => false,
+                    'csp' => false,
+                    'csp_report_only' => false,
+                    'permissions' => false,
+                    'coop' => false,
+                    'corp' => false,
+                    'fetch_metadata' => false,
+                ];
+
+                return function ($request, callable $next) use ($options) {
+                    if ($options['fetch_metadata'] && !$this->isSameSiteRequest($request)) {
+                        return $this->error(403, 'Forbidden');
+                    }
+
+                    $csp = $options['csp'];
+
+                    if (is_array($csp) || (is_string($csp) && '' !== $csp)) {
+                        $nonce = base64_encode(random_bytes(16));
+                        $request->setAttribute('csp_nonce', $nonce);
+                        $csp = str_replace('{nonce}', "'nonce-".$nonce."'", $this->directives($csp));
+                    }
+
+                    $response = $next();
+
+                    $headers = [
+                        'X-Content-Type-Options' => $options['nosniff'] ? 'nosniff' : false,
+                        'Referrer-Policy' => $options['referrer'],
+                        'X-Frame-Options' => $options['frame'],
+                        'Strict-Transport-Security' => $options['hsts'] && $request->isSecure()
+                            ? 'max-age='.max(0, (int) $options['hsts'])
+                                .($options['subdomains'] ? '; includeSubDomains' : '')
+                                .($options['preload'] ? '; preload' : '')
+                            : false,
+                        ($options['csp_report_only'] ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy') => $csp,
+                        'Permissions-Policy' => is_array($options['permissions']) ? $this->permissions($options['permissions']) : $options['permissions'],
+                        'Cross-Origin-Opener-Policy' => $options['coop'],
+                        'Cross-Origin-Resource-Policy' => $options['corp'],
+                    ];
+
+                    foreach ($headers as $name => $value) {
+                        if (is_string($value) && '' !== $value && is_null($response->header($name))) {
+                            $response->setHeader($name, $value);
+                        }
+                    }
+
+                    return $response;
+                };
+            }
+
+            /**
              * Whether an `Accept-Encoding` header accepts gzip (`gzip;q=0` doesn't).
              */
             private function acceptsGzip(string $header): bool
@@ -5108,6 +5194,79 @@ return new class () {
                 }
 
                 return false;
+            }
+
+            /**
+             * Fetch Metadata resource isolation policy: same-origin, same-site and user initiated requests
+             * are allowed, cross-site ones only when they're navigations (GET) that don't embed the page.
+             *
+             * @param object $request
+             */
+            private function isSameSiteRequest($request): bool
+            {
+                $site = strtolower((string) $request->header('Sec-Fetch-Site', ''));
+
+                if ('' === $site || in_array($site, ['same-origin', 'same-site', 'none'], true)) {
+                    return true;
+                }
+
+                return 'GET' === strtoupper((string) $request->method())
+                    && 'navigate' === strtolower((string) $request->header('Sec-Fetch-Mode', ''))
+                    && !in_array(strtolower((string) $request->header('Sec-Fetch-Dest', '')), ['object', 'embed'], true);
+            }
+
+            /**
+             * Policy as a string: directives as `name source source;`.
+             *
+             * @param array|string $directives
+             */
+            private function directives($directives): string
+            {
+                if (is_string($directives)) {
+                    return $directives;
+                }
+
+                $policy = [];
+
+                foreach ($directives as $name => $sources) {
+                    $sources = array_filter((array) $sources, 'strlen');
+                    $policy[] = trim($name.' '.implode(' ', $sources));
+                }
+
+                return implode('; ', $policy);
+            }
+
+            /**
+             * `Permissions-Policy` value: `feature=(origin origin)`, where `self` is the origin of the
+             * page, `*` anyone and other origins are quoted.
+             */
+            private function permissions(array $features): string
+            {
+                $policy = [];
+
+                foreach ($features as $feature => $origins) {
+                    $origins = array_map(function ($origin) {
+                        return in_array($origin, ['self', '*'], true) ? $origin : '"'.$origin.'"';
+                    }, (array) $origins);
+
+                    $policy[] = $feature.'=('.implode(' ', $origins).')';
+                }
+
+                return implode(', ', $policy);
+            }
+
+            /**
+             * Response of the errors service, a plain one when it isn't enabled.
+             *
+             * @return object
+             */
+            private function error(int $status, string $message)
+            {
+                $errors = $this->deps['errors'] ?? null;
+
+                return is_object($errors) && method_exists($errors, 'response')
+                    ? $errors->response($status)
+                    : $this->service('response')->setStatus($status)->setBody($message);
             }
 
             /**
