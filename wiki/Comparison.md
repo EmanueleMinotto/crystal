@@ -6,9 +6,9 @@ Versions and requirements are the ones published on Packagist in October 2026.
 | | Crystal | Slim 4 | Flight 3 | Fat-Free 3.9 | Leaf 5 | Laravel 13 | Symfony 8 | Mezzio 3 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Type | microframework | microframework | microframework | microframework | microframework | full-stack | full-stack | middleware framework |
-| Minimum PHP | **7.0** | 7.4 | 7.4 | 7.2 | 8.2 | 8.3 | 8.4 | 8.2 |
-| Installation | **copy one file** | Composer | Composer | Composer or download | Composer | Composer | Composer | Composer |
-| Runtime dependencies | **none** | 7 packages + a PSR-7 implementation | none | none | modular `leafs/*` packages | 41 packages | many components | 10 packages |
+| Minimum PHP | 7.0 | 7.4 | 7.4 | 7.2 | 8.2 | 8.3 | 8.4 | 8.2 |
+| Installation | copy one file | Composer | Composer | Composer or download | Composer | Composer | Composer | Composer |
+| Runtime dependencies | none | 7 packages + a PSR-7 implementation | none | none | modular `leafs/*` packages | 41 packages | many components | 10 packages |
 | PSR-7 / PSR-15 | no (own request/response) | yes | no | no | no | no (own, bridges available) | no (own, bridges available) | yes |
 | Ecosystem | small | medium | small | small | small | very large | very large | medium |
 
@@ -33,7 +33,7 @@ Crystal is the only one in the list that runs on PHP 7.0 and is distributed as a
 | Queues, scheduler | database queue and cron scheduler | no | no | no | yes | yes (Messenger, Scheduler) |
 | CLI | callbacks in CLI mode | no | Runway (add-on) | yes | Artisan | Console |
 
-The table compares the core packages: most features missing in microframeworks can be added with third-party packages, when Composer is available.
+Core packages only: most features missing in microframeworks can be added with third-party packages, when Composer is available.
 
 ## Compared with...
 
@@ -73,7 +73,7 @@ A modern modular microframework requiring PHP 8.2 and Composer, with features in
 
 ## Crystal limitations
 
-To be fair, crystal has limits you should know before choosing it:
+These are the limits to know before choosing crystal:
 
 -   **No PSR-7/PSR-15 interoperability**: PSR middlewares and request handlers can't be used directly.
 -   **No ORM**: the database helpers are CRUD operations over PDO.
