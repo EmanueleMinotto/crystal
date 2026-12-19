@@ -108,16 +108,17 @@ So optional fields don't need other rules.
 The value is always a query parameter, never part of the SQL.
 
 ```php
-// creating a user
-'email' => ['required', 'email', 'unique' => ['users', 'email']],
+$rules = [
+    // creating a user
+    'email' => ['required', 'email', 'unique' => ['users', 'email']],
+    'role_id' => ['required', 'exists' => ['roles', 'id']],
+];
 
 // updating the user 42: its own email is valid
-'email' => ['required', 'email', 'unique' => ['users', 'email', 42]],
+$rules['email'] = ['required', 'email', 'unique' => ['users', 'email', 42]];
 
 // the ignored row is found with another column (`id` by default)
-'email' => ['unique' => ['users', 'email', $uuid, 'uuid']],
-
-'role_id' => ['required', 'exists' => ['roles', 'id']],
+$rules['email'] = ['unique' => ['users', 'email', $uuid, 'uuid']];
 ```
 
 -   table and column names must come from your code, not from the user: they are quoted, but the rule isn't meant to validate arbitrary names
