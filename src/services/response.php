@@ -71,6 +71,20 @@ $deps['response'] = function () use (&$deps) {
         private $file;
 
         /**
+         * Whether the file supports range requests, see `acceptRanges()`.
+         *
+         * @var bool
+         */
+        private $ranges = false;
+
+        /**
+         * First and last byte of the part of the file to send, null for the whole file.
+         *
+         * @var int[]|null
+         */
+        private $part;
+
+        /**
          * @param array $deps Dynamic set of dependencies.
          */
         public function __construct(array &$deps = [])
@@ -475,6 +489,148 @@ $deps['response'] = function () use (&$deps) {
         }
 
         /**
+         * Let the clients download the file in parts (`Range` requests, RFC 9110 §14): resumed
+         * downloads, and audio and video that can be sought.
+         *
+         * `Accept-Ranges: bytes` is sent and a request for a single range receives a 206 response
+         * (`Content-Range`) with that part of the file, or a 416 when the range is outside of the file.
+         * Other requests (multiple ranges, other units, a `If-Range` that doesn't match the entity tag or
+         * the modification time) receive the whole file, and the range is ignored for HEAD requests and
+         * when the client already has the file (304).
+         *
+         * @param bool $accept Whether to accept the ranges
+         */
+        public function acceptRanges(bool $accept = true)
+        {
+            $this->ranges = $accept;
+
+            return $accept ? $this->setHeader('Accept-Ranges', 'bytes') : $this->removeHeader('Accept-Ranges');
+        }
+
+        /**
+         * Part of the file requested by the client, set up by `send()` with `acceptRanges()`.
+         *
+         * @return int[]|null|false First and last byte, null when the whole file is sent, false when the range is not satisfiable
+         */
+        public function range()
+        {
+            $header = $_SERVER['HTTP_RANGE'] ?? null;
+
+            if (
+                !$this->ranges
+                || is_null($this->file)
+                || 200 !== $this->status
+                || 'GET' !== strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET')
+                || !is_string($header)
+                || !preg_match('/^\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*$/i', $header, $match)
+                || ('' === $match[1] && '' === $match[2])
+                || !$this->ifRangeMatches()
+            ) {
+                return null;
+            }
+
+            clearstatcache(true, $this->file);
+            $size = filesize($this->file);
+
+            if ('' === $match[1]) {
+                // the last bytes of the file
+                if ((int) $match[2] < 1 || $size < 1) {
+                    return false;
+                }
+
+                return [max(0, $size - (int) $match[2]), $size - 1];
+            }
+
+            $start = (int) $match[1];
+            $end = '' === $match[2] ? $size - 1 : min((int) $match[2], $size - 1);
+
+            if ($start >= $size) {
+                return false;
+            }
+
+            // a last byte before the first one isn't a range, it's ignored
+            return $end < $start ? null : [$start, $end];
+        }
+
+        /**
+         * Whether the `If-Range` header is missing or its entity tag (strong comparison) or date
+         * is the one of the response: the client has an older version of the file otherwise, and needs all of it.
+         */
+        private function ifRangeMatches(): bool
+        {
+            $header = trim((string) ($_SERVER['HTTP_IF_RANGE'] ?? ''));
+
+            if ('' === $header) {
+                return true;
+            }
+
+            if ('"' === $header[0]) {
+                $etag = $this->etag();
+
+                return !is_null($etag) && $etag === $header;
+            }
+
+            $time = $this->date($header);
+
+            return !is_null($time) && !is_null($this->lastModified) && $time === $this->lastModified;
+        }
+
+        /**
+         * Read the range of the request and change the headers of the response.
+         */
+        private function prepareRange()
+        {
+            $range = $this->range();
+
+            if (is_null($range)) {
+                return;
+            }
+
+            $size = filesize($this->file);
+
+            if (false === $range) {
+                $this->status = 416;
+                $this->file = null;
+                $this->removeHeader('Content-Type')->removeHeader('Content-Length')->setHeader('Content-Range', 'bytes */'.$size);
+
+                return;
+            }
+
+            $this->status = 206;
+            $this->part = $range;
+            $this->setHeader('Content-Range', sprintf('bytes %d-%d/%d', $range[0], $range[1], $size))
+                ->setHeader('Content-Length', (string) ($range[1] - $range[0] + 1));
+        }
+
+        /**
+         * Send the bytes of the file between the ones of `$part`.
+         */
+        private function streamPart()
+        {
+            $handle = fopen($this->file, 'rb');
+
+            if (false === $handle) {
+                return;
+            }
+
+            fseek($handle, $this->part[0]);
+            $left = $this->part[1] - $this->part[0] + 1;
+
+            while ($left > 0 && !feof($handle)) {
+                $chunk = fread($handle, min(8192, $left));
+
+                if (false === $chunk || '' === $chunk) {
+                    break;
+                }
+
+                echo $chunk;
+                $left -= strlen($chunk);
+            }
+
+            fclose($handle);
+        }
+
+        /**
          * Send a file as an attachment: the browser saves it with the given name.
          *
          * @param string $path Path of a readable file
@@ -528,6 +684,10 @@ $deps['response'] = function () use (&$deps) {
                 }
             }
 
+            if (!is_null($this->file) && $this->ranges) {
+                $this->prepareRange();
+            }
+
             http_response_code($this->status);
 
             foreach ($this->headers as $header) {
@@ -548,7 +708,11 @@ $deps['response'] = function () use (&$deps) {
             if (is_null($this->file)) {
                 echo $this->body;
             } elseif ('HEAD' !== strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET')) {
-                readfile($this->file);
+                if (is_null($this->part)) {
+                    readfile($this->file);
+                } else {
+                    $this->streamPart();
+                }
             }
         }
     };
