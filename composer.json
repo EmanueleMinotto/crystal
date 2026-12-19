@@ -4,7 +4,7 @@
         "phpunit/phpunit": "*"
     },
     "scripts": {
-        "build": "php src/build.php && php-cs-fixer --config=src/.php-cs-fixer.php fix --allow-risky=yes --quiet",
+        "build": "php src/build.php && php-cs-fixer --config=src/.php-cs-fixer.php fix --allow-risky=yes --quiet && php src/minify.php",
         "test": "phpunit tests",
         "check": [
             "@build",
@@ -12,7 +12,7 @@
         ]
     },
     "scripts-descriptions": {
-        "build": "Build crystal.php from the src directory and format the code",
+        "build": "Build crystal.php from the src directory, format it and build the minified crystal.min.php",
         "test": "Run the tests against crystal.php",
         "check": "Build crystal.php and run the tests, run it before committing"
     }

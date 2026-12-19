@@ -11,10 +11,10 @@ concurrency:
     cancel-in-progress: true
 
 jobs:
-    # the tests run against crystal.php: it must be built from the src directory
+    # the tests run against crystal.php: it must be built from the src directory (crystal.min.php too)
     build:
         runs-on: ubuntu-latest
-        name: crystal.php built from src
+        name: crystal.php and crystal.min.php built from src
         steps:
             - uses: actions/checkout@v7
 
@@ -25,9 +25,9 @@ jobs:
 
             - run: "composer install"
             - run: "composer build"
-            - name: "Check that crystal.php and the formatting are up to date"
+            - name: "Check that crystal.php, crystal.min.php and the formatting are up to date"
               run: |
-                  if ! git diff --exit-code; then
+                  if ! git diff --exit-code || [ -n "$(git status --porcelain)" ]; then
                       echo "::error::Run 'composer build' and commit the changes."
                       exit 1
                   fi
@@ -81,6 +81,29 @@ jobs:
                   ini-values: apc.enable_cli=1
 
             - run: "composer install"
+            - run: "composer test"
+
+    # the minified file must behave like crystal.php: the tests run against it, copied over crystal.php
+    minified:
+        runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                php: ["7.0", "8.4", "8.6"]
+
+        name: crystal.min.php on PHP ${{ matrix.php }}
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: shivammathur/setup-php@v2
+              with:
+                  php-version: ${{ matrix.php }}
+                  coverage: none
+                  extensions: apcu
+                  ini-values: apc.enable_cli=1
+
+            - run: "composer install"
+            - run: "cp crystal.min.php crystal.php"
             - run: "composer test"
 
     # the lines of crystal.php run by the tests, sent to Codecov and checked against a minimum
