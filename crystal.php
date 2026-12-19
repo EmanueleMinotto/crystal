@@ -665,6 +665,218 @@ return new class () {
                 return hash('sha256', $token);
             }
 
+            // === ONE-TIME PASSWORDS ===
+            /**
+             * New secret for the one-time passwords, in the Base32 encoding (RFC 4648) used by the
+             * authenticator apps. Store it for the user (it's needed to verify the codes) and show it
+             * once, as a QR code of `totpUri()` or as text.
+             *
+             * @param int $bytes Length of the secret, 20 bytes (160 bits) are the recommended ones
+             */
+            public function generateSecret(int $bytes = 20): string
+            {
+                return $this->base32Encode(random_bytes(max(10, $bytes)));
+            }
+
+            /**
+             * Counter based one-time password (HOTP, RFC 4226).
+             *
+             * @param string $secret    Secret in Base32
+             * @param int    $counter   Moving factor
+             * @param int    $digits    6 to 8
+             * @param string $algorithm `sha1`, `sha256` or `sha512`
+             *
+             * @throws InvalidArgumentException When the secret or the algorithm aren't valid
+             */
+            public function hotp(string $secret, int $counter, int $digits = 6, string $algorithm = 'sha1'): string
+            {
+                $algorithm = strtolower($algorithm);
+
+                if (!in_array($algorithm, ['sha1', 'sha256', 'sha512'], true)) {
+                    throw new InvalidArgumentException('The algorithm of the one-time passwords must be sha1, sha256 or sha512.');
+                }
+
+                $digits = max(6, min(8, $digits));
+                $hash = hash_hmac($algorithm, pack('N2', ($counter >> 32) & 0xFFFFFFFF, $counter & 0xFFFFFFFF), $this->base32Decode($secret), true);
+
+                // dynamic truncation
+                $offset = ord($hash[strlen($hash) - 1]) & 0x0F;
+                $number = ((ord($hash[$offset]) & 0x7F) << 24)
+                    | (ord($hash[$offset + 1]) << 16)
+                    | (ord($hash[$offset + 2]) << 8)
+                    | ord($hash[$offset + 3]);
+
+                return str_pad((string) ($number % (10 ** $digits)), $digits, '0', STR_PAD_LEFT);
+            }
+
+            /**
+             * Time based one-time password (TOTP, RFC 6238): the code of the authenticator apps.
+             *
+             * Options: `time` (Unix timestamp, now), `digits` (6), `period` (seconds of a code, 30)
+             * and `algorithm` (`sha1`, the one all the apps support).
+             *
+             * @param string $secret  Secret in Base32
+             * @param array  $options See above
+             *
+             * @throws InvalidArgumentException When the secret or the algorithm aren't valid
+             */
+            public function totp(string $secret, array $options = []): string
+            {
+                $options += ['time' => time(), 'digits' => 6, 'period' => 30, 'algorithm' => 'sha1'];
+
+                return $this->hotp($secret, $this->totpStep($options), (int) $options['digits'], (string) $options['algorithm']);
+            }
+
+            /**
+             * Whether a code of the authenticator app is valid: the ones of the previous and next
+             * periods are accepted too, to tolerate the difference between the clocks.
+             *
+             * The same code is valid until its period ends: to refuse it twice store the `$step`
+             * of the accepted code and pass it as the `after` option the next time.
+             *
+             * Options are the ones of `totp()` and `window` (periods checked before and after the
+             * current one, 1) and `after` (the codes of this step and the previous ones are refused).
+             *
+             * @param string   $secret  Secret in Base32
+             * @param string   $code    Code typed by the user, spaces are ignored
+             * @param array    $options See above
+             * @param int|null $step    Receives the step of the valid code
+             *
+             * @throws InvalidArgumentException When the secret or the algorithm aren't valid
+             */
+            public function verifyTotp(string $secret, string $code, array $options = [], &$step = null): bool
+            {
+                $options += ['time' => time(), 'digits' => 6, 'period' => 30, 'algorithm' => 'sha1', 'window' => 1, 'after' => null];
+
+                $digits = max(6, min(8, (int) $options['digits']));
+                $code = str_replace(' ', '', $code);
+
+                if (!preg_match('/^[0-9]{'.$digits.'}$/', $code)) {
+                    return false;
+                }
+
+                $current = $this->totpStep($options);
+                $window = max(0, (int) $options['window']);
+
+                // every step is checked to take the same time whatever the code is
+                $found = null;
+
+                for ($candidate = $current - $window; $candidate <= $current + $window; ++$candidate) {
+                    if ($candidate < 0 || (!is_null($options['after']) && $candidate <= (int) $options['after'])) {
+                        continue;
+                    }
+
+                    if (hash_equals($this->hotp($secret, $candidate, $digits, (string) $options['algorithm']), $code) && is_null($found)) {
+                        $found = $candidate;
+                    }
+                }
+
+                if (is_null($found)) {
+                    return false;
+                }
+
+                $step = $found;
+
+                return true;
+            }
+
+            /**
+             * The `otpauth://` address of a secret (Key URI Format), the content of the QR code
+             * scanned by the authenticator apps.
+             *
+             * Options: `digits`, `period` and `algorithm`, like `totp()`, are added when they aren't the defaults.
+             *
+             * @param string $secret  Secret in Base32
+             * @param string $account Name of the user, like the email address
+             * @param string $issuer  Name of the application, shown by the apps
+             * @param array  $options See above
+             */
+            public function totpUri(string $secret, string $account, string $issuer = '', array $options = []): string
+            {
+                $query = ['secret' => strtoupper(str_replace(' ', '', $secret))];
+
+                if ('' !== $issuer) {
+                    $query['issuer'] = $issuer;
+                }
+
+                $algorithm = strtoupper((string) ($options['algorithm'] ?? 'sha1'));
+
+                if ('SHA1' !== $algorithm) {
+                    $query['algorithm'] = $algorithm;
+                }
+
+                if (6 !== (int) ($options['digits'] ?? 6)) {
+                    $query['digits'] = (int) $options['digits'];
+                }
+
+                if (30 !== (int) ($options['period'] ?? 30)) {
+                    $query['period'] = (int) $options['period'];
+                }
+
+                $label = ('' !== $issuer ? rawurlencode($issuer).':' : '').rawurlencode($account);
+
+                return 'otpauth://totp/'.$label.'?'.http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+            }
+
+            /**
+             * Time step of a TOTP.
+             */
+            private function totpStep(array $options): int
+            {
+                return (int) floor((int) $options['time'] / max(1, (int) $options['period']));
+            }
+
+            /**
+             * Base32 encoding (RFC 4648) without padding.
+             */
+            private function base32Encode(string $data): string
+            {
+                $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+                $bits = '';
+
+                foreach (str_split($data) as $char) {
+                    $bits .= str_pad(decbin(ord($char)), 8, '0', STR_PAD_LEFT);
+                }
+
+                $encoded = '';
+
+                foreach (str_split($bits, 5) as $chunk) {
+                    $encoded .= $alphabet[bindec(str_pad($chunk, 5, '0'))];
+                }
+
+                return $encoded;
+            }
+
+            /**
+             * Base32 decoding, case, spaces, hyphens and padding are ignored.
+             *
+             * @throws InvalidArgumentException When it has other characters
+             */
+            private function base32Decode(string $secret): string
+            {
+                $secret = strtoupper(rtrim(str_replace([' ', '-'], '', $secret), '='));
+
+                if ('' === $secret || !preg_match('/^[A-Z2-7]+$/', $secret)) {
+                    throw new InvalidArgumentException('The secret of the one-time passwords must be a Base32 string.');
+                }
+
+                $bits = '';
+
+                foreach (str_split($secret) as $char) {
+                    $bits .= str_pad(decbin(strpos('ABCDEFGHIJKLMNOPQRSTUVWXYZ234567', $char)), 5, '0', STR_PAD_LEFT);
+                }
+
+                $decoded = '';
+
+                foreach (str_split($bits, 8) as $byte) {
+                    if (8 === strlen($byte)) {
+                        $decoded .= chr(bindec($byte));
+                    }
+                }
+
+                return $decoded;
+            }
+
             // === AUTHENTICATION ===
             /**
              * Verify the credentials and log in the user.
