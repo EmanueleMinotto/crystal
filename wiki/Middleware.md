@@ -107,7 +107,7 @@ See [[Authentication]], [[CSRF]] and [[Rate Limiting]].
 
 ## HTTP middlewares
 
-The `http` service has seven middlewares for the HTTP side of an application:
+The `http` service has eight middlewares for the HTTP side of an application:
 
 `index.php`:
 
@@ -240,6 +240,38 @@ The responses have the `Deprecation: @1780272000` header ([RFC 9745](https://www
 -   dates are timestamps, `DateTimeInterface` objects or strings (`strtotime()`): an invalid one throws an `InvalidArgumentException`, and `since` is now when missing
 -   `sunset`, `link` and `successor` are optional
 -   with `'gone' => true` the route answers `410 Gone` (without invoking the callback) after the sunset date
+
+### `webhook($secret, $options = [])`
+
+Accepts only the webhooks signed with the secret shared with the sender: the answer is `401` and the callback isn't invoked when the signature is missing or wrong.
+The default scheme is [Standard Webhooks](https://www.standardwebhooks.com/), used by many services: the request has the `webhook-id`, `webhook-timestamp` and `webhook-signature` headers, and the signature is the Base64 HMAC-SHA256 of `id.timestamp.body` made with the secret.
+
+```php
+$secret = getenv('WEBHOOK_SECRET'); // whsec_..., see $http->webhookSecret()
+
+$mf->post('/webhooks/orders', $mf('middleware')->wrap(function ($request, $response) {
+    $id = $request->attribute('webhook_id'); // the identifier of the event, to process each one once
+
+    return $response->noContent();
+}, $http->webhook($secret)));
+```
+
+-   the timestamp must be within 5 minutes of the time of the server (`tolerance` option), so a request that was intercepted can't be sent again later; an attacker could still send it again inside that time, so process each `webhook_id` once, like the [webhook cookbook](Cookbook-Webhook) does with the events
+-   `webhook-signature` can have more signatures separated by spaces (`v1,...`), while the secret is rotated
+-   the secret is Base64, with or without the `whsec_` prefix; `$http->webhookSecret()` generates a new one and the middleware throws an `InvalidArgumentException` when it isn't Base64
+-   `$http->signWebhook($secret, $body)` returns the three headers of a webhook to send, for the tests of the endpoints or for crystal applications sending webhooks (the options are `id` and `timestamp`)
+
+Other services sign the body with HMAC in a header: the `hmac` scheme verifies them, with the options `header`, `prefix`, `algorithm` and `encoding` (`hex` or `base64`):
+
+```php
+// GitHub: X-Hub-Signature-256: sha256=<hex>
+$http->webhook($secret, ['scheme' => 'hmac', 'header' => 'X-Hub-Signature-256']);
+
+// the signature of the body only, in Base64
+$http->webhook($secret, ['scheme' => 'hmac', 'header' => 'X-Signature', 'prefix' => '', 'encoding' => 'base64']);
+```
+
+The signature is made with the raw body, so don't change it before the middleware (it's read with `$request->body()`).
 
 ### `cache($seconds = 0, $public = true, $etag = true)`
 

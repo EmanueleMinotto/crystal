@@ -2,7 +2,7 @@
 
 /**
  * Middlewares for the HTTP side of an application: maintenance mode,
- * gzip compression, HTTP caching, security headers, idempotent requests, request tracing and deprecated routes.
+ * gzip compression, HTTP caching, security headers, idempotent requests, request tracing, deprecated routes and signed webhooks.
  *
  * They're used like the other middlewares (see the middleware service):
  *
@@ -466,6 +466,126 @@ $deps['http'] = new class ($deps) {
         }
 
         return $timestamp;
+    }
+
+    /**
+     * Middleware accepting only the webhooks signed with the secret shared with the sender, so nobody else
+     * can call the endpoint: the answer is 401 when the signature is missing or wrong, and the route isn't invoked.
+     *
+     * The default scheme is the one of Standard Webhooks (also used by Svix and many services): the request has
+     * the `webhook-id`, `webhook-timestamp` and `webhook-signature` headers, the signature is the Base64 HMAC-SHA256
+     * of `id.timestamp.body` with the secret (`v1,signature`, more of them separated by spaces while the
+     * secret is rotated). The timestamp must be close to the time of the server, so a request that was
+     * intercepted can't be sent again later. The `webhook_id` attribute of the request is the identifier of the
+     * event, to ignore the ones already processed.
+     *
+     * The `hmac` scheme verifies the signature of the raw body in a header, like the ones of GitHub
+     * (`X-Hub-Signature-256: sha256=<hex>`) and of many other services.
+     *
+     * Options:
+     *
+     *   scheme     string  `standard` (default) or `hmac`
+     *   tolerance  int     seconds of difference allowed for the timestamp, 300 (standard scheme)
+     *   header     string  header with the signature, `X-Signature` (hmac scheme)
+     *   prefix     string  what comes before the signature in the header, `sha256=` (hmac scheme)
+     *   algorithm  string  hash algorithm, `sha256` (hmac scheme)
+     *   encoding   string  `hex` (default) or `base64` signature (hmac scheme)
+     *
+     * @param string $secret  The shared secret: Base64, with the optional `whsec_` prefix, in the standard scheme; the key as it is in the hmac one
+     * @param array  $options See above
+     *
+     * @return callable
+     *
+     * @throws InvalidArgumentException When the secret of the standard scheme isn't Base64
+     */
+    public function webhook(string $secret, array $options = [])
+    {
+        $options += ['scheme' => 'standard', 'tolerance' => 300, 'header' => 'X-Signature', 'prefix' => 'sha256=', 'algorithm' => 'sha256', 'encoding' => 'hex'];
+        $key = 'hmac' === $options['scheme'] ? $secret : $this->webhookKey($secret);
+
+        return function ($request, callable $next) use ($options, $key) {
+            $body = $request->body();
+
+            if ('hmac' === $options['scheme']) {
+                $signature = hash_hmac($options['algorithm'], $body, $key, 'base64' === $options['encoding']);
+                $signature = 'base64' === $options['encoding'] ? base64_encode($signature) : $signature;
+                $header = (string) $request->header($options['header'], '');
+
+                $valid = '' !== $header && hash_equals((string) $options['prefix'].$signature, $header);
+            } else {
+                $id = (string) $request->header('webhook-id', '');
+                $timestamp = (string) $request->header('webhook-timestamp', '');
+                $valid = false;
+
+                if ('' !== $id && preg_match('/^[0-9]{1,15}$/', $timestamp) && abs(time() - (int) $timestamp) <= (int) $options['tolerance']) {
+                    $expected = base64_encode(hash_hmac('sha256', $id.'.'.$timestamp.'.'.$body, $key, true));
+
+                    // every signature is compared, so the time doesn't tell which one is valid
+                    foreach (explode(' ', (string) $request->header('webhook-signature', '')) as $candidate) {
+                        $parts = explode(',', trim($candidate), 2);
+                        $valid = 2 === count($parts) && 'v1' === $parts[0] && hash_equals($expected, $parts[1]) || $valid;
+                    }
+                }
+
+                if ($valid) {
+                    $request->setAttribute('webhook_id', $id);
+                }
+            }
+
+            return $valid ? $next() : $this->error(401, 'Unauthorized');
+        };
+    }
+
+    /**
+     * The headers of a webhook to send (Standard Webhooks): `webhook-id`, `webhook-timestamp` and `webhook-signature`.
+     * They're the ones the `webhook()` middleware of another crystal application verifies, and they're useful in
+     * the tests of the endpoints.
+     *
+     * Options: `id` (a random one), `timestamp` (now).
+     *
+     * @param string $secret  Base64 secret, with the optional `whsec_` prefix
+     * @param string $body    The body of the request, exactly as it's sent
+     * @param array  $options See above
+     *
+     * @return string[] Header name => value
+     *
+     * @throws InvalidArgumentException When the secret isn't Base64
+     */
+    public function signWebhook(string $secret, string $body, array $options = []): array
+    {
+        $id = (string) ($options['id'] ?? 'msg_'.bin2hex(random_bytes(12)));
+        $timestamp = (string) ($options['timestamp'] ?? time());
+
+        return [
+            'webhook-id' => $id,
+            'webhook-timestamp' => $timestamp,
+            'webhook-signature' => 'v1,'.base64_encode(hash_hmac('sha256', $id.'.'.$timestamp.'.'.$body, $this->webhookKey($secret), true)),
+        ];
+    }
+
+    /**
+     * A new secret for the webhooks: `whsec_` and 32 random bytes in Base64.
+     */
+    public function webhookSecret(): string
+    {
+        return 'whsec_'.base64_encode(random_bytes(32));
+    }
+
+    /**
+     * The key of a webhook secret.
+     *
+     * @throws InvalidArgumentException When the secret isn't Base64
+     */
+    private function webhookKey(string $secret): string
+    {
+        $key = 0 === strpos($secret, 'whsec_') ? substr($secret, 6) : $secret;
+        $key = base64_decode($key, true);
+
+        if (false === $key || '' === $key) {
+            throw new InvalidArgumentException('The secret of the webhooks must be a Base64 string, like the ones of webhookSecret().');
+        }
+
+        return $key;
     }
 
     /**
