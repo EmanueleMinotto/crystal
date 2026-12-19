@@ -156,6 +156,7 @@ $report = $mf('container')->make(Report::class); // receives a FileCache
 | `router` | named routes and groups, see [[Routing]] |
 | `scheduler` | recurring tasks, see [[Scheduler]] |
 | `session` | session values, see [[Session]] |
+| `site` | health check, `security.txt`, `robots.txt` and sitemap route callbacks, see [[Site Files]] |
 | `template` | PHP templates, see [[Template Engine]] |
 | `upload` | uploaded files, see [[Upload]] |
 | `validator` | validation rules, see [[Validation]] |
