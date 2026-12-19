@@ -92,3 +92,5 @@ The native session settings still apply, e.g. to change the name of the cookie:
 ini_set('session.name', 'my_app');
 ini_set('session.gc_maxlifetime', '7200'); // seconds
 ```
+
+The name can have the `__Host-` prefix (`ini_set('session.name', '__Host-sid')`): the browsers then accept the cookie only over HTTPS, for the whole host and when it's set by the host itself and not by a subdomain, so don't use it for development over plain `http`.
