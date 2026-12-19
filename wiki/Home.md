@@ -33,7 +33,7 @@ The [website](https://emanueleminotto.github.io/crystal/) is a short introductio
 | Services | [[Dependency Injection]] (PSR-11-like container with autowiring) and settings, [[Configuration]] (`.env` files), [[Event Listener]], [[Logger]] (PSR-3-like), [[Autoloader]] (PSR-0) |
 | Data | [[Database]] (PDO CRUD helpers, query builder, transactions), [[Migrations]], [[Pagination]] (with the `Link` header), [[Validation]] (nested fields, `unique`, `exists` and file rules), [[Cache]] (APCu, array, filesystem, database, Memcached, Redis, chains) |
 | Pages and emails | [[Template Engine]] (plain PHP, layouts and sections), [[Mailer]] (`mail()` or SMTP) |
-| Security | [[Session]] (hardened cookies), [[Authentication]] (password hashing, gates, throttling, remember-me, API tokens), [[CSRF]], [[Rate Limiting]] |
+| Security | [[Session]] (hardened cookies), [[Authentication]] (password hashing, gates, throttling, remember-me, API tokens, TOTP two-factor codes), [[CSRF]], [[Rate Limiting]] |
 
 ## Choosing crystal
 

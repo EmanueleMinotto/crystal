@@ -272,6 +272,52 @@ curl -H 'Authorization: Bearer 3f9c...' https://example.com/api/me
 
 When a request has a bearer token, the session and the remember-me cookie aren't used, even if the token is invalid.
 
+## Two-factor authentication
+
+The codes of the authenticator apps (Google Authenticator, Authy, 1Password, ...) are time based one-time passwords, TOTP ([RFC 6238](https://www.rfc-editor.org/rfc/rfc6238)).
+The `auth` service generates the secret and verifies the codes, where to store the secret and when to ask for the code is up to the application: it's an extra step after `attempt()`.
+
+```php
+// 1. the user enables it: a new secret, stored (in a "totp_secret" column) and shown as a QR code
+$secret = $auth->generateSecret();
+$uri = $auth->totpUri($secret, $user['email'], 'My App'); // otpauth://totp/My%20App:...?secret=...&issuer=My%20App
+
+// 2. the user types the code of the app to confirm that it works
+if ($auth->verifyTotp($secret, $request->input('code', ''))) {
+    $database->update('users', $user['id'], ['totp_secret' => $secret]);
+}
+```
+
+`$uri` is the content of a QR code, made by a library or a service: the secret can be typed in the app too (`$secret` is Base32, the apps ignore spaces and case).
+Don't send the address to a QR code service you don't control, it contains the secret.
+
+At the login, keep the user logged out until the code is valid:
+
+```php
+$mf->post('/login/code', function ($request, $response, $auth, $session, $database) {
+    $user = $database->read('users', $session->get('pending_user'));
+
+    $valid = $auth->verifyTotp($user['totp_secret'], $request->input('code', ''), ['after' => $user['totp_step']], $step);
+
+    if (!$valid) {
+        return $response->redirect('/login/code?failed=1');
+    }
+
+    // the same code can't be used twice
+    $database->update('users', $user['id'], ['totp_step' => $step]);
+    $session->remove('pending_user');
+    $auth->login($user);
+
+    return $response->redirect($auth->intended());
+});
+```
+
+-   `verifyTotp($secret, $code, $options, &$step)` accepts the code of the current 30 seconds period and the ones of the previous and next periods (`window`), to tolerate clocks that aren't synchronized; `step` receives the period of the accepted code and the `after` option refuses the codes of that step and the previous ones
+-   the other options (`time`, `digits`, `period`, `algorithm`) are the ones of `totp($secret, $options)`, which returns the current code: the apps support only the defaults (6 digits, 30 seconds, SHA-1), so change them only when you know the apps of your users
+-   `hotp($secret, $counter)` is the counter based variant ([RFC 4226](https://www.rfc-editor.org/rfc/rfc4226))
+-   invalid secrets or algorithms throw an `InvalidArgumentException`
+-   limit the attempts: a code has only a million values (see [[Rate Limiting]]), and give the users recovery codes (random tokens, stored hashed with `hashToken()`) for when they lose the phone
+
 ## Events
 
 When the [[Event Listener]] is available, these events are dispatched:
