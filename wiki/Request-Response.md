@@ -157,7 +157,7 @@ $mf->delete('/api/users/{id}', function ($id, $response) {
 | `created($data, $location)` | 201 with the `Location` header, JSON body when `$data` isn't `null` |
 | `accepted($data)` | 202, JSON body when `$data` isn't `null` |
 | `noContent()` | 204 without body |
-| `setEtag($etag, $weak)` / `etag()` / `isNotModified()` | entity tag and 304 responses, see below |
+| `setEtag($etag, $weak)` / `etag()` / `setLastModified($time)` / `lastModified()` / `isNotModified()` / `isPreconditionFailed()` | entity tag, modification time, 304 and 412 responses, see below |
 | `file($path, $type)` / `download($path, $name, $type)` | send a file inline or as an attachment, see below |
 | `redirect($url, $status = 302)` | `Location` header |
 | `send()` | sends status, headers, cookies and body, used by the router |
@@ -188,7 +188,7 @@ $mf('response')->json(['name' => 'Zoë']);                // {"name":"Zoë"}
 $mf('response')->json(['name' => 'Zoë'], 200, JSON_PRETTY_PRINT); // flags of a single response
 ```
 
-## Entity tags and 304 responses
+## Conditional requests: entity tags, modification times, 304 and 412
 
 `setEtag($etag)` sets the `ETag` header: when the client sends a matching `If-None-Match` header, the response is sent as a 304 without body.
 Without argument, the tag is the hash of the body when it's sent.
@@ -210,6 +210,44 @@ $mf->get('/api/posts/{id:[0-9]+}', function (int $id, $database, $response) {
 -   only GET and HEAD requests with a 2xx response are answered with a 304
 -   `If-None-Match` lists and `*` are supported, tags are compared ignoring the `W/` prefix of weak tags (`setEtag($etag, true)`)
 -   `etag()` returns the header value (with quotes), `null` when not set
+
+`setLastModified($time)` sets the `Last-Modified` header (RFC 9110) with a timestamp, a date string or a `DateTimeInterface`, and `lastModified()` returns the timestamp.
+Without argument it uses the modification time of the file set by `file()`.
+Clients that send `If-Modified-Since` and no `If-None-Match` receive a 304 when the resource wasn't modified after that date, `isNotModified()` checks it too (a `If-None-Match` header always wins).
+
+```php
+$mf->get('/news/{id:[0-9]+}', function (int $id, $database, $response) {
+    $news = $database->read('news', $id);
+    $response->setLastModified($news['updated_at']);
+
+    return $response->isNotModified() ? $response : $response->json($news);
+});
+```
+
+### Preconditions on updates
+
+`If-Match` and `If-Unmodified-Since` make an update safe against lost updates (optimistic concurrency): the client sends the tag it read, and the update must fail when the resource changed meanwhile.
+Set the entity tag or the modification time of the **current** resource and ask `isPreconditionFailed()` before changing anything:
+
+```php
+$mf->put('/api/posts/{id:[0-9]+}', function (int $id, $request, $database, $response, $errors) {
+    $post = $database->read('posts', $id);
+    $response->setEtag($post['version']);
+
+    if ($response->isPreconditionFailed()) {
+        $errors->abort(412, 'The post was changed by someone else');
+    }
+
+    $database->update('posts', $id, $request->input() + ['version' => $post['version'] + 1]);
+
+    return $response->json($database->read('posts', $id));
+});
+```
+
+-   `If-Match` uses the strong comparison: weak tags (`setEtag($etag, true)`) and a missing tag never match, `*` always passes
+-   `If-Unmodified-Since` is checked when there's no `If-Match`
+-   on the methods that change the resource, `If-None-Match` fails when it matches: `If-None-Match: *` fails whenever an entity tag is set, so set it only for resources that exist and the clients can create only new ones
+-   invalid dates are ignored, and nothing is checked unless the entity tag or the modification time is set
 
 ## Files and downloads
 

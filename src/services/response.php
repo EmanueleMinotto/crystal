@@ -38,6 +38,13 @@ $deps['response'] = function () use (&$deps) {
         private $weak = false;
 
         /**
+         * Modification time (Unix timestamp), see `setLastModified()`.
+         *
+         * @var int|null
+         */
+        private $lastModified;
+
+        /**
          * Headers, lowercase name => [name, value].
          *
          * @var array
@@ -292,20 +299,131 @@ $deps['response'] = function () use (&$deps) {
         }
 
         /**
+         * Set the modification time of the resource (`Last-Modified` header), GET and HEAD requests
+         * with a `If-Modified-Since` header that isn't older receive a 304 response without body,
+         * when they don't send `If-None-Match`.
+         *
+         * @param int|string|\DateTimeInterface|null $time Timestamp, date, or null for the modification time of the file set by `file()`
+         *
+         * @throws InvalidArgumentException When the date isn't valid, or there's no file
+         */
+        public function setLastModified($time = null)
+        {
+            if (is_null($time)) {
+                if (is_null($this->file)) {
+                    throw new InvalidArgumentException('Pass a time or send a file with file() first.');
+                }
+
+                clearstatcache(true, $this->file);
+                $time = filemtime($this->file);
+            } elseif ($time instanceof \DateTimeInterface) {
+                $time = $time->getTimestamp();
+            } elseif (is_string($time)) {
+                $time = strtotime($time);
+            }
+
+            if (!is_int($time) || $time < 0) {
+                throw new InvalidArgumentException('The modification time must be a timestamp, a date or a DateTimeInterface.');
+            }
+
+            $this->lastModified = $time;
+
+            return $this->setHeader('Last-Modified', gmdate('D, d M Y H:i:s', $time).' GMT');
+        }
+
+        /**
+         * Modification time as a timestamp, null when not set.
+         *
+         * @return int|null
+         */
+        public function lastModified()
+        {
+            return $this->lastModified;
+        }
+
+        /**
          * Whether the client already has this response: the status is 2xx, the request
-         * is GET or HEAD and its `If-None-Match` header matches the entity tag (weak comparison).
+         * is GET or HEAD and its `If-None-Match` header matches the entity tag (weak comparison),
+         * or, without that header, the resource wasn't modified after `If-Modified-Since`.
          */
         public function isNotModified(): bool
         {
-            $etag = $this->etag();
-            $header = $_SERVER['HTTP_IF_NONE_MATCH'] ?? null;
-
-            // only successful responses can be replaced by a 304
-            if (is_null($etag) || is_null($header) || $this->status < 200 || $this->status > 299) {
+            if ($this->status < 200 || $this->status > 299 || !$this->isSafeMethod()) {
                 return false;
             }
 
-            if (!in_array(strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET'), ['GET', 'HEAD'], true)) {
+            $header = $_SERVER['HTTP_IF_NONE_MATCH'] ?? null;
+
+            if (!is_null($header)) {
+                return $this->matches($header, true);
+            }
+
+            $since = $this->date($_SERVER['HTTP_IF_MODIFIED_SINCE'] ?? null);
+
+            return !is_null($since) && !is_null($this->lastModified) && $this->lastModified <= $since;
+        }
+
+        /**
+         * Whether the preconditions of the request failed, so the callback must answer 412
+         * instead of changing the resource: `If-Match` doesn't match the entity tag (strong
+         * comparison), `If-Unmodified-Since` is older than the modification time, or `If-None-Match`
+         * matches on a method that isn't GET or HEAD (`*` fails when an entity tag is set, so set it
+         * only for resources that exist and a `If-None-Match: *` request creates only new ones).
+         *
+         * Set the entity tag or the modification time of the current resource before calling it.
+         */
+        public function isPreconditionFailed(): bool
+        {
+            $header = $_SERVER['HTTP_IF_MATCH'] ?? null;
+
+            if (!is_null($header)) {
+                return '*' !== trim($header) && !$this->matches($header, false);
+            }
+
+            $since = $this->date($_SERVER['HTTP_IF_UNMODIFIED_SINCE'] ?? null);
+
+            if (!is_null($since) && !is_null($this->lastModified)) {
+                return $this->lastModified > $since;
+            }
+
+            $header = $_SERVER['HTTP_IF_NONE_MATCH'] ?? null;
+
+            return !is_null($header) && !$this->isSafeMethod() && $this->matches($header, true);
+        }
+
+        /**
+         * Whether the method of the request is GET or HEAD.
+         */
+        private function isSafeMethod(): bool
+        {
+            return in_array(strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET'), ['GET', 'HEAD'], true);
+        }
+
+        /**
+         * Timestamp of a date header, null when it's missing or not valid (it must be ignored).
+         *
+         * @param string|null $header
+         *
+         * @return int|null
+         */
+        private function date($header)
+        {
+            $time = is_string($header) ? strtotime($header) : false;
+
+            return false === $time ? null : $time;
+        }
+
+        /**
+         * Whether the entity tag of the response is in the list of a `If-Match` or `If-None-Match` header.
+         *
+         * @param string $header Header value, a list of entity tags or `*`
+         * @param bool   $weak   Whether the weak comparison is used, weak tags never match the strong one
+         */
+        private function matches(string $header, bool $weak): bool
+        {
+            $etag = $this->etag();
+
+            if (is_null($etag)) {
                 return false;
             }
 
@@ -313,13 +431,13 @@ $deps['response'] = function () use (&$deps) {
                 return true;
             }
 
-            $strip = function ($tag) {
+            $strip = function ($tag) use ($weak) {
                 $tag = trim($tag);
 
-                return str_starts_with($tag, 'W/') ? substr($tag, 2) : $tag;
+                return $weak && str_starts_with($tag, 'W/') ? substr($tag, 2) : $tag;
             };
 
-            return in_array($strip($etag), array_map($strip, explode(',', $header)), true);
+            return !(!$weak && str_starts_with($etag, 'W/')) && in_array($strip($etag), array_map($strip, explode(',', $header)), true);
         }
 
         /**
@@ -394,9 +512,12 @@ $deps['response'] = function () use (&$deps) {
          */
         public function send()
         {
-            if (!is_null($this->etag)) {
+            if (!is_null($this->etag) || !is_null($this->lastModified)) {
                 $notModified = $this->isNotModified();
-                $this->setHeader('ETag', $this->etag());
+
+                if (!is_null($this->etag)) {
+                    $this->setHeader('ETag', $this->etag());
+                }
 
                 if ($notModified) {
                     // headers describing the body aren't sent
