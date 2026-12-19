@@ -302,6 +302,85 @@ $deps['request'] = new class ($deps) {
     }
 
     /**
+     * Identifier of the request, to find it in the logs: the `X-Request-Id` header of the client or
+     * the proxy when it's valid (up to 128 letters, digits and `._~:@/+=-`), a new random one otherwise.
+     * It's the same for the whole request.
+     */
+    public function id(): string
+    {
+        $id = $this->attribute('request_id');
+
+        if (!is_string($id)) {
+            $header = $this->header('X-Request-Id');
+            $id = is_string($header) && preg_match('#^[A-Za-z0-9._~:@/+=-]{1,128}$#D', $header)
+                ? $header
+                : bin2hex(random_bytes(16));
+
+            $this->setAttribute('request_id', $id);
+        }
+
+        return $id;
+    }
+
+    /**
+     * The `traceparent` header of the request, a trace of the W3C Trace Context.
+     *
+     * @return array|null `version`, `trace_id`, `parent_id`, `flags` (hexadecimal strings) and `sampled` (bool), null when the header is missing or not valid
+     */
+    public function trace()
+    {
+        $header = $this->header('traceparent');
+
+        if (
+            !is_string($header)
+            || !preg_match('/^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})(-.*)?$/', trim($header), $match)
+            || 'ff' === $match[1]
+            // version 00 has exactly four fields
+            || ('00' === $match[1] && isset($match[5]))
+            // the ids can't be made of zeros only
+            || preg_match('/^0+$/', $match[2])
+            || preg_match('/^0+$/', $match[3])
+        ) {
+            return null;
+        }
+
+        return [
+            'version' => $match[1],
+            'trace_id' => $match[2],
+            'parent_id' => $match[3],
+            'flags' => $match[4],
+            'sampled' => (bool) (hexdec($match[4]) & 1),
+        ];
+    }
+
+    /**
+     * The `traceparent` header to send to the other servers while handling this request, so their
+     * logs and traces are linked to the ones of the request: the trace of the request (or a new one
+     * when the client doesn't send it) with a new span, the same for the whole request.
+     *
+     * Use it with the client service: `['headers' => ['traceparent' => $request->traceparent()]]`.
+     */
+    public function traceparent(): string
+    {
+        $trace = $this->trace();
+
+        if (is_null($this->attribute('span_id'))) {
+            $this->setAttribute('span_id', bin2hex(random_bytes(8)));
+        }
+
+        if (is_null($trace) && is_null($this->attribute('trace_id'))) {
+            $this->setAttribute('trace_id', bin2hex(random_bytes(16)));
+        }
+
+        return sprintf(
+            '00-%s-%s-%s',
+            is_null($trace) ? $this->attribute('trace_id') : $trace['trace_id'],
+            $this->attribute('span_id'),
+            is_null($trace) ? '00' : $trace['flags']
+        );
+    }
+
+    /**
      * Choose the representation to send among the ones available, by the `Accept` header
      * (RFC 9110 §12.5.1): q-values and wildcard ranges (`text/*`, or any type) are supported, the most specific
      * range decides the preference for a type and the first of the available types wins a tie.
