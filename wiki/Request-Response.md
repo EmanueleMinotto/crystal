@@ -158,6 +158,7 @@ $mf->delete('/api/users/{id}', function ($id, $response) {
 | `accepted($data)` | 202, JSON body when `$data` isn't `null` |
 | `noContent()` | 204 without body |
 | `setEtag($etag, $weak)` / `etag()` / `isNotModified()` | entity tag and 304 responses, see below |
+| `file($path, $type)` / `download($path, $name, $type)` | send a file inline or as an attachment, see below |
 | `redirect($url, $status = 302)` | `Location` header |
 | `send()` | sends status, headers, cookies and body, used by the router |
 
@@ -209,6 +210,22 @@ $mf->get('/api/posts/{id:[0-9]+}', function (int $id, $database, $response) {
 -   only GET and HEAD requests with a 2xx response are answered with a 304
 -   `If-None-Match` lists and `*` are supported, tags are compared ignoring the `W/` prefix of weak tags (`setEtag($etag, true)`)
 -   `etag()` returns the header value (with quotes), `null` when not set
+
+## Files and downloads
+
+`file($path)` sends a file the browser can show, `download($path, $name)` makes the browser save it (`$name` is the name of the file by default).
+The file is streamed by `send()`, it isn't loaded in memory.
+
+```php
+$mf->get('/invoices/{id:[0-9]+}.pdf', function (int $id, $response) {
+    return $response->download(__DIR__."/storage/invoices/$id.pdf", "invoice-$id.pdf");
+});
+```
+
+-   `Content-Type` is detected from the content (`fileinfo` extension) unless `$type` is given or the header is already set, `Content-Length` is set
+-   `setEtag()` works with files: without argument the tag depends on path, size and modification time
+-   `file()` and `download()` throw an `InvalidArgumentException` when the file isn't readable: check it first, and don't build the path from user input without validating it
+-   `setBody()`, `write()` and `json()` replace the file; there's no support for `Range` requests
 
 ## Multiple routes
 
