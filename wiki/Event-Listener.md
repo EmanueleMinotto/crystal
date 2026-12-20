@@ -116,5 +116,11 @@ Events are dispatched only when a listener is registered, without listeners noth
 | `scheduler:failed` | `task`, `exception` |
 | `upload:stored` | `file` |
 | `error:reported` | `exception` |
+| `cache:hit`, `cache:miss` | `key` |
+| `cache:written` | `key`, `ttl`, `success` |
+| `cache:deleted` | `key` |
+| `cache:cleared` | `namespace` |
+| `router:matched` | `method`, `path`, `regex` |
+| `router:notfound` | `method`, `path`, `allowed` (methods of the routes matching the path, not empty for a 405) |
 
-`database:*` are dispatched by `create()`, `update()` and `delete()` (the query builder isn't included), also for the tables of the queue and of the migrations. Your own events can use the same shape with `$listener->emit('order:paid', ['order' => $order])`.
+`database:*` are dispatched by `create()`, `update()` and `delete()` (the query builder isn't included), also for the tables of the queue and of the migrations. `cache:*` keys include the namespace (`users:42`) and are dispatched also for the cache used by the rate limiter, the scheduler locks and the login throttle; `cache:hit` and `cache:miss` are checked only while a listener is registered. `router:notfound` is dispatched at the end of the request, also when the [[Errors]] service is disabled. Your own events can use the same shape with `$listener->emit('order:paid', ['order' => $order])`.

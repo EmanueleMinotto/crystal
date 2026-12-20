@@ -462,7 +462,15 @@ return new class () {
          *
          * @return void
          */
-        $finalize = function () use (&$finalize, &$routing, &$deps, &$responded) {
+        $emit = function (string $name, array $data) use (&$deps) {
+            $listener = $deps['listener'] ?? null;
+
+            if (is_object($listener) && method_exists($listener, 'emit')) {
+                $listener->emit($name, $data);
+            }
+        };
+
+        $finalize = function () use (&$finalize, &$routing, &$deps, &$responded, $emit) {
             if ($routing['pending'] > 0) {
                 // routes with a priority are matched later
                 return register_shutdown_function($finalize);
@@ -493,6 +501,12 @@ return new class () {
                 return;
             }
 
+            $emit('router:notfound', [
+                'method' => $_SERVER['REQUEST_METHOD'],
+                'path' => parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH),
+                'allowed' => array_values(array_unique($routing['methods'])),
+            ]);
+
             if (
                 !is_object($errors) ||
                 !method_exists($errors, 'isEnabled') ||
@@ -516,7 +530,7 @@ return new class () {
          *
          * @return void
          */
-        $deploy = function ($regex, $cb, $method = 'GET', $priority = 0) use (&$deploy, &$matches, &$routing, $base, $dispatch, $finalize) {
+        $deploy = function ($regex, $cb, $method = 'GET', $priority = 0) use (&$deploy, &$matches, &$routing, $base, $dispatch, $finalize, $emit) {
             // Checking well formed call
             assert(is_string($regex));
             assert(is_callable($cb));
@@ -553,6 +567,12 @@ return new class () {
                 }
 
                 $routing['matched'] = true;
+
+                $emit('router:matched', [
+                    'method' => $_SERVER['REQUEST_METHOD'],
+                    'path' => parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH),
+                    'regex' => $regex,
+                ]);
 
                 // Named subpatterns are allowed
                 // http://it2.php.net/manual/en/regexp.reference.subpatterns.php

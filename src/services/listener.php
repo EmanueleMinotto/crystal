@@ -29,10 +29,14 @@ $deps['listener'] = new class () {
      * Dispatch an event made of a name and a payload, the values of the payload are its public properties
      * (`$event->user`), the name is `$event->name`. Used by the built-in services, see the wiki.
      *
-     * @return object The event
+     * @return object|null The event, null when nobody listens to it
      */
     public function emit(string $name, array $data = [])
     {
+        if (empty($this->listeners[$name])) {
+            return null;
+        }
+
         $event = new class ($name) extends stdClass {
             public $name;
 
@@ -52,6 +56,14 @@ $deps['listener'] = new class () {
         }
 
         return $this->dispatch($event);
+    }
+
+    /**
+     * Whether an event has listeners.
+     */
+    public function listening(string $eventName): bool
+    {
+        return !empty($this->listeners[$eventName]);
     }
 
     public function on(string $eventName, callable $callback)
