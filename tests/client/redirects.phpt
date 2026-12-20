@@ -35,7 +35,7 @@ $mf(function () use ($mf) {
         };
     };
 
-    $lines = ['Authorization: Bearer x', 'X-Custom: 1'];
+    $lines = ['Authorization: Bearer x', 'Cookie: a=b', 'X-Custom: 1'];
     $step = function ($status, $location, $method = 'POST', $last = false) use ($follow, $client, $response, $lines) {
         return $follow->invoke($client, $response($status, $location), 'http://example.com/a/b', $method, 'body', $lines, $last);
     };
@@ -108,11 +108,11 @@ none
 none
 none
 none
-http://example.com/x | GET | '' | Authorization: Bearer x,X-Custom: 1
-http://example.com/a/x | GET | '' | Authorization: Bearer x,X-Custom: 1
-http://example.com/x | POST | 'body' | Authorization: Bearer x,X-Custom: 1
-http://example.com/x | POST | 'body' | Authorization: Bearer x,X-Custom: 1
-http://example.com/x | GET | 'body' | Authorization: Bearer x,X-Custom: 1
+http://example.com/x | GET | '' | Authorization: Bearer x,Cookie: a=b,X-Custom: 1
+http://example.com/a/x | GET | '' | Authorization: Bearer x,Cookie: a=b,X-Custom: 1
+http://example.com/x | POST | 'body' | Authorization: Bearer x,Cookie: a=b,X-Custom: 1
+http://example.com/x | POST | 'body' | Authorization: Bearer x,Cookie: a=b,X-Custom: 1
+http://example.com/x | GET | 'body' | Authorization: Bearer x,Cookie: a=b,X-Custom: 1
 https://other.test/x | GET | '' | X-Custom: 1
 POST http://93.184.216.34/start 93.184.216.34:80:93.184.216.34
 GET http://93.184.216.34/next 93.184.216.34:80:93.184.216.34

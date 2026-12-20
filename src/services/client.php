@@ -40,6 +40,7 @@ $deps['client'] = new class () {
      * - public_only: true to refuse hosts resolving to private or reserved addresses (loopback, `10.0.0.0/8`,
      *   `192.168.0.0/16`, link-local like the metadata of the clouds, ...), also in redirects, when the URL comes from
      *   a user (SSRF). Needs the `curl` extension, `false` by default
+     * - max_size: maximum size of the body in bytes, a larger response throws RuntimeException, 0 for no limit (default)
      *
      * @param string $method  HTTP method
      * @param string $url     Absolute URL, `http` or `https`
@@ -52,8 +53,8 @@ $deps['client'] = new class () {
      */
     public function request(string $method, string $url, array $options = [])
     {
-        $options += ['timeout' => 10, 'redirects' => 5, 'retries' => 0, 'retry_delay' => 200, 'curl' => true, 'public_only' => false];
-        $unknown = array_diff(array_keys($options), ['query', 'headers', 'json', 'form', 'body', 'bearer', 'timeout', 'redirects', 'retries', 'retry_delay', 'curl', 'public_only']);
+        $options += ['timeout' => 10, 'redirects' => 5, 'retries' => 0, 'retry_delay' => 200, 'curl' => true, 'public_only' => false, 'max_size' => 0];
+        $unknown = array_diff(array_keys($options), ['query', 'headers', 'json', 'form', 'body', 'bearer', 'timeout', 'redirects', 'retries', 'retry_delay', 'curl', 'public_only', 'max_size']);
 
         if ($unknown) {
             throw new InvalidArgumentException('Unknown option: '.implode(', ', $unknown));
@@ -105,8 +106,8 @@ $deps['client'] = new class () {
         for ($attempt = 1; ; $attempt++) {
             try {
                 $response = $options['public_only']
-                    ? $this->sendToPublicHosts($method, $url, $lines, $body, max(1, (int) $options['timeout']), max(0, (int) $options['redirects']))
-                    : $this->send($method, $url, $lines, $body, max(1, (int) $options['timeout']), max(0, (int) $options['redirects']), (bool) $options['curl']);
+                    ? $this->sendToPublicHosts($method, $url, $lines, $body, max(1, (int) $options['timeout']), max(0, (int) $options['redirects']), null, max(0, (int) $options['max_size']))
+                    : $this->send($method, $url, $lines, $body, max(1, (int) $options['timeout']), max(0, (int) $options['redirects']), (bool) $options['curl'], [], max(0, (int) $options['max_size']));
             } catch (RuntimeException $e) {
                 if ($attempt >= $attempts) {
                     throw $e;
@@ -154,8 +155,9 @@ $deps['client'] = new class () {
      *
      * @param string[] $lines   Header lines
      * @param string[] $resolve Entries `host:port:address` of curl: the connection goes to that address
+     * @param int      $maxSize Maximum size of the body in bytes, 0 for no limit
      */
-    private function send(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, bool $useCurl, array $resolve = [])
+    private function send(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, bool $useCurl, array $resolve = [], int $maxSize = 0)
     {
         $raw = [];
 
@@ -163,7 +165,7 @@ $deps['client'] = new class () {
             $curl = curl_init($url);
             curl_setopt_array($curl, [
                 CURLOPT_CUSTOMREQUEST => $method,
-                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_RETURNTRANSFER => 0 === $maxSize,
                 CURLOPT_HTTPHEADER => $lines,
                 CURLOPT_USERAGENT => 'crystal',
                 CURLOPT_TIMEOUT => $timeout,
@@ -188,10 +190,29 @@ $deps['client'] = new class () {
                 curl_setopt($curl, CURLOPT_RESOLVE, $resolve);
             }
 
+            $received = '';
+
+            if ($maxSize > 0) {
+                // the transfer is aborted when the body passes the limit
+                curl_setopt($curl, CURLOPT_WRITEFUNCTION, function ($curl, $chunk) use (&$received, $maxSize) {
+                    $received .= $chunk;
+
+                    return strlen($received) > $maxSize ? -1 : strlen($chunk);
+                });
+            }
+
             $content = curl_exec($curl);
+
+            if ($maxSize > 0 && strlen($received) > $maxSize) {
+                throw new RuntimeException('Request failed: the response is larger than '.$maxSize.' bytes.');
+            }
 
             if (false === $content) {
                 throw new RuntimeException('Request failed: '.curl_error($curl));
+            }
+
+            if ($maxSize > 0) {
+                $content = $received;
             }
 
             return $this->response((int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE), $raw, (string) $content);
@@ -220,7 +241,13 @@ $deps['client'] = new class () {
             throw new RuntimeException('Request failed: '.($error['message'] ?? 'unknown error'));
         }
 
-        $content = stream_get_contents($stream);
+        $content = stream_get_contents($stream, $maxSize > 0 ? $maxSize + 1 : -1);
+
+        if ($maxSize > 0 && strlen((string) $content) > $maxSize) {
+            fclose($stream);
+
+            throw new RuntimeException('Request failed: the response is larger than '.$maxSize.' bytes.');
+        }
         $received = (array) (stream_get_meta_data($stream)['wrapper_data'] ?? []);
         fclose($stream);
 
@@ -231,12 +258,12 @@ $deps['client'] = new class () {
      * Perform a request following the redirects one by one: every host must resolve to public addresses only.
      *
      * The connection goes to the address that was checked (`CURLOPT_RESOLVE`), so the name can't resolve to another one
-     * when curl connects. The `Authorization` header isn't sent to another host.
+     * when curl connects. The `Authorization`, `Proxy-Authorization` and `Cookie` headers aren't sent to another host.
      *
      * @param string[]      $lines Header lines
      * @param callable|null $send  Replaces `send()`, to test the redirects without a network
      */
-    private function sendToPublicHosts(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, $send = null)
+    private function sendToPublicHosts(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, $send = null, int $maxSize = 0)
     {
         if (!function_exists('curl_init')) {
             throw new RuntimeException('The public_only option needs the curl extension.');
@@ -247,7 +274,7 @@ $deps['client'] = new class () {
             $host = trim((string) ($parts['host'] ?? ''), '[]');
             $port = $parts['port'] ?? ('https' === strtolower($parts['scheme']) ? 443 : 80);
 
-            $response = call_user_func($send ?? [$this, 'send'], $method, $url, $lines, $body, $timeout, 0, true, [$host.':'.$port.':'.$this->publicAddress($host)]);
+            $response = call_user_func($send ?? [$this, 'send'], $method, $url, $lines, $body, $timeout, 0, true, [$host.':'.$port.':'.$this->publicAddress($host)], $maxSize);
             $step = $this->followRedirect($response, $url, $method, $body, $lines, $hop >= $redirects);
 
             if (is_null($step)) {
@@ -286,7 +313,7 @@ $deps['client'] = new class () {
         // the credentials stay with the host that was asked for
         if (strtolower((string) parse_url($next, PHP_URL_HOST)) !== strtolower((string) parse_url($url, PHP_URL_HOST))) {
             $lines = array_values(array_filter($lines, function ($line) {
-                return 0 !== stripos($line, 'Authorization:');
+                return !preg_match('/^(Authorization|Proxy-Authorization|Cookie):/i', $line);
             }));
         }
 
