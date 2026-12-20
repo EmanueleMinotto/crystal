@@ -231,3 +231,11 @@ $users->clear();
 Namespaces follow the key rules. Keys are prefixed with the namespaces separated by `:` (`users:admins:name`), a character keys can't contain, so they can't collide.
 
 Every built-in driver supports `clear()` on a namespace. Memcached can't list keys, so it versions the namespace: clearing changes the version and the old keys become unreachable until memcached evicts them. Custom drivers need `clearPrefix`, otherwise `RuntimeException`.
+
+## Events
+
+With the [[Event Listener]], the cache dispatches `cache:hit` and `cache:miss` (`key`), `cache:written` (`key`, `ttl`, `success`), `cache:deleted` (`key`) and `cache:cleared` (`namespace`). Keys include the namespace (`users:42`).
+
+The events are dispatched also for the keys used by [[Rate Limiting]], the [[Scheduler]] locks and the login throttle, and `increment()` has none. `cache:hit` and `cache:miss` are checked only while one of them has a listener.
+
+See the [[Event Listener]] for how to listen to them.

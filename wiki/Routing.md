@@ -228,6 +228,12 @@ $mf->get('/', function () { echo 'B'; }, 0);
 // Output: BA
 ```
 
+## Events
+
+With the [[Event Listener]], a matching route dispatches `router:matched` (`method`, `path`, `regex`), and a request without a route `router:notfound` (`method`, `path`, `allowed`: the methods of the routes matching the path, not empty for a 405) at the end of the request, also when [[Errors]] are disabled.
+
+See the [[Event Listener]] for how to listen to them.
+
 ## Details
 
 ### Regular expressions

@@ -86,3 +86,9 @@ if (!is_null($error)) {
 -   store private files **outside the document root**, or where the server runs no scripts, and send them with a route (see [[Request Response]])
 -   never trust `original` in paths or HTML: escape it
 -   files move with `move_uploaded_file()`, so a client path can't point to another file (only the command line, as in tests, moves a plain file)
+
+## Events
+
+With the [[Event Listener]], `store()` dispatches `upload:stored` (`file`: `name`, `path`, `original`, `type` and `size`) once the file is saved.
+
+See the [[Event Listener]] for how to listen to them.
