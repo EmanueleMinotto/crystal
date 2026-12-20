@@ -13,8 +13,26 @@ if (!extension_loaded('pdo_sqlite')) {
 
 $mf = require_once(__DIR__.'/../../crystal.php');
 
+// adds a job just before the insert of the same one
+class RacingPdo extends PDO
+{
+    public $race;
+
+    #[\ReturnTypeWillChange]
+    public function prepare($query, $options = [])
+    {
+        if ($this->race && 0 === strpos($query, 'INSERT INTO `crystal_jobs`')) {
+            $id = $this->race;
+            $this->race = null;
+            $this->exec("INSERT INTO crystal_jobs (id, queue_name, job_name, payload, attempts, available_at, created_at) VALUES ('$id', 'default', 'winner', '[]', 0, 0, 0)");
+        }
+
+        return parent::prepare($query, $options);
+    }
+}
+
 $mf(function () use ($mf) {
-    $pdo = new PDO('sqlite::memory:');
+    $pdo = new RacingPdo('sqlite::memory:');
     $mf('database')::setPdo($pdo);
 
     $queue = $mf('queue');
@@ -73,6 +91,19 @@ $mf(function () use ($mf) {
     } catch (InvalidArgumentException $e) {
         echo $e->getMessage(), "\n";
     }
+
+    // another process adds the same job in the meantime: its id is returned, other errors aren't hidden
+    $racy = 'u'.substr(sha1(json_encode(['default', 'racy', '[]'])), 0, 39);
+    $pdo->race = $racy;
+    var_dump($queue->pushUnique('racy') === $racy, $mf('database')->read('crystal_jobs', $racy)['job_name']);
+    $pdo->exec("CREATE TRIGGER broken BEFORE INSERT ON crystal_jobs WHEN NEW.job_name = 'broken' BEGIN SELECT RAISE(ABORT, 'broken'); END");
+
+    try {
+        $queue->pushUnique('broken');
+    } catch (PDOException $e) {
+        echo 'rethrown', "\n";
+    }
+
 });
 
 ?>
@@ -109,3 +140,6 @@ flaky 4
 1
 0
 Unknown job options: colour.
+bool(true)
+string(6) "winner"
+rethrown

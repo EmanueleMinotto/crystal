@@ -7,11 +7,13 @@ $mf = require_once(__DIR__.'/../../crystal.php');
 
 $t = $mf('translator');
 $t->setDirectory(__DIR__.'/lang');
+$t->setFallback('en');
 $t->add('en', [
     'welcome' => 'Welcome, :name!',
     'apples' => '{0} No apples|{1} One apple|[2,*] :count apples',
     'cat' => 'one cat|:count cats',
     'only_en' => 'Only English',
+    'only_selectors' => '{0} none|{1} one',
 ]);
 
 echo $t->locale(), ': ', $t->get('welcome', ['name' => 'Ada']), "\n";
@@ -44,6 +46,18 @@ echo $t->choice('cat', 0, [], 'fr'), ' | ', $t->choice('cat', 1.5, [], 'fr'), ' 
 $t->setLocale('../lang/it');
 echo $t->get('welcome', ['name' => 'Ada']), "\n";
 
+// no form matches: the message is used as it is
+echo $t->choice('only_selectors', 5), "\n";
+
+// a file must return an array
+$t->setLocale('bad');
+
+try {
+    $t->get('x');
+} catch (UnexpectedValueException $e) {
+    echo substr($e->getMessage(), -22), "\n";
+}
+
 // invalid files
 file_put_contents($file = sys_get_temp_dir().'/crystal-bad.json', '{');
 $bad = $mf('translator');
@@ -71,4 +85,6 @@ bool(false)
 ada Ada ADA many 5 items
 un chat | un chat | 2 chats
 Welcome, Ada!
+{0} none|{1} one
+ must return an array.
 isn't valid JSON.

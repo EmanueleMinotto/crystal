@@ -113,6 +113,34 @@ $mf(function () use ($mf) {
     $show($database->table('users')->where('id', 1)->hasMany('posts', 'posts', 'user_id', 'id', function ($posts) {
         $posts->belongsTo('author', 'users', 'user_id')->where('views', '>', 10);
     })->first());
+
+    // having with two arguments, and the invalid arguments
+    $show($database->table('posts')->select(['user_id'])->groupBy('user_id')->having('user_id', 2)->pluck('user_id'));
+
+    foreach ([
+        function () use ($database) {
+            $database->table('posts')->having('user_id', 'DROP', 1);
+        },
+        function () use ($database) {
+            $database->table('posts')->chunk(0, 'strlen');
+        },
+        function () use ($database) {
+            $database->table('posts')->hasMany('x', 'posts', 'user_id', 'id', 'not a function');
+        },
+    ] as $invalid) {
+        try {
+            $invalid();
+        } catch (InvalidArgumentException $e) {
+            echo get_class($e), "\n";
+        }
+    }
+
+    // the last group is complete: another one is read, and it's empty
+    $groups = 0;
+    var_dump($database->table('posts')->orderBy('id')->chunk(3, function () use (&$groups) {
+        ++$groups;
+    }), $groups);
+
 });
 
 ?>
@@ -145,3 +173,9 @@ Enable the soft deletes with softDeletes() first.
 ["1"]
 []
 {"id":"1","name":"Alice","profile_id":"1","deleted_at":null,"posts":[{"id":"2","user_id":"1","title":"A2","views":"30","deleted_at":null,"author":{"id":"1","name":"Alice","profile_id":"1","deleted_at":null}}]}
+["2"]
+InvalidArgumentException
+InvalidArgumentException
+InvalidArgumentException
+bool(true)
+int(1)
