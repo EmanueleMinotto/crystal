@@ -153,6 +153,21 @@ $deps['cache'] = new class () {
                         return apcu_exists($key);
                     }
 
+                    public function incrementAtomic($key, $ttl, $by)
+                    {
+                        // the add is retried: the key can expire between it and the increment
+                        for ($attempt = 0; $attempt < 2; $attempt++) {
+                            apcu_add($key, 0, $ttl ?? 0);
+                            $value = apcu_inc($key, $by, $success);
+
+                            if ($success) {
+                                return $value;
+                            }
+                        }
+
+                        return false;
+                    }
+
                     public function clearPrefix($prefix)
                     {
                         apcu_delete(new \APCUIterator('/^'.preg_quote($prefix, '/').'/', APC_ITER_KEY));
@@ -218,6 +233,18 @@ $deps['cache'] = new class () {
                         }
 
                         return true;
+                    }
+
+                    public function incrementAtomic($key, $ttl, $by)
+                    {
+                        if (!$this->has($key) || !is_int(unserialize($this->items[$key]['value']))) {
+                            $this->set($key, 0, $ttl);
+                        }
+
+                        $value = unserialize($this->items[$key]['value']) + $by;
+                        $this->items[$key]['value'] = serialize($value);
+
+                        return $value;
                     }
 
                     public function clearPrefix($prefix)
@@ -332,6 +359,37 @@ $deps['cache'] = new class () {
                      *
                      * @return array|null
                      */
+                    /**
+                     * The read and the write happen while a lock on a file of the directory is held,
+                     * so processes using the same directory don't lose counts.
+                     */
+                    public function incrementAtomic($key, $ttl, $by)
+                    {
+                        $lock = @fopen($this->dir.DIRECTORY_SEPARATOR.'.increment.lock', 'c');
+
+                        if (false === $lock) {
+                            return false;
+                        }
+
+                        if (!flock($lock, LOCK_EX)) {
+                            fclose($lock);
+
+                            return false;
+                        }
+
+                        $data = $this->read($key);
+                        $current = !is_null($data) && is_int($data['value']);
+                        $value = ($current ? $data['value'] : 0) + $by;
+
+                        // the expiration is kept
+                        $stored = $this->set($key, $value, $current ? ($data['expires'] === null ? null : max(1, $data['expires'] - time())) : $ttl);
+
+                        flock($lock, LOCK_UN);
+                        fclose($lock);
+
+                        return $stored ? $value : false;
+                    }
+
                     private function read($key)
                     {
                         return $this->load($this->path($key));
@@ -584,6 +642,22 @@ $deps['cache'] = new class () {
                         return $this->memcached->getResultCode() === \Memcached::RES_SUCCESS;
                     }
 
+                    public function incrementAtomic($key, $ttl, $by)
+                    {
+                        $expiration = 0;
+
+                        if ($ttl !== null && $ttl > 0) {
+                            $expiration = $ttl > 2592000 ? time() + $ttl : $ttl;
+                        }
+
+                        $this->memcached->add($this->key($key), 0, $expiration);
+                        $value = $by >= 0
+                            ? $this->memcached->increment($this->key($key), $by)
+                            : $this->memcached->decrement($this->key($key), -$by);
+
+                        return is_int($value) ? $value : false;
+                    }
+
                     /**
                      * Memcached can't list its keys, so namespaces are versioned:
                      * a new version makes the keys stored with the previous one
@@ -662,8 +736,17 @@ $deps['cache'] = new class () {
                     {
                         $value = $this->redis->get($key);
 
-                        // values are always serialized strings, false means not found
-                        return $value === false ? $default : unserialize($value, ['allowed_classes' => $this->allowedClasses]);
+                        if ($value === false) {
+                            return $default;
+                        }
+
+                        // counters of incrementAtomic() are plain integers, serialized values never are
+                        if (preg_match('/^-?[0-9]+$/', $value)) {
+                            return (int) $value;
+                        }
+
+                        // values are always serialized strings
+                        return unserialize($value, ['allowed_classes' => $this->allowedClasses]);
                     }
 
                     public function set($key, $value, $ttl = null)
@@ -691,6 +774,18 @@ $deps['cache'] = new class () {
                     {
                         // integer since phpredis 4.0, boolean before
                         return (bool) $this->redis->exists($key);
+                    }
+
+                    public function incrementAtomic($key, $ttl, $by)
+                    {
+                        $value = $this->redis->incrBy($key, $by);
+
+                        // the expiration is set when the key has none, it isn't moved by the next increments
+                        if (is_int($value) && $ttl !== null && $ttl > 0 && -1 === $this->redis->ttl($key)) {
+                            $this->redis->expire($key, $ttl);
+                        }
+
+                        return is_int($value) ? $value : false;
                     }
 
                     public function clearPrefix($prefix)
@@ -939,6 +1034,41 @@ $deps['cache'] = new class () {
         }
 
         return static::resolveDriver()->delete($this->namespace.$key);
+    }
+
+    /**
+     * Whether the driver can increment a counter without losing counts when requests run at the same time:
+     * APCu, array, filename, memcached and redis can, the database and chain drivers and the custom ones can't.
+     */
+    public function canIncrement(): bool
+    {
+        return method_exists(static::resolveDriver(), 'incrementAtomic');
+    }
+
+    /**
+     * Adds a number to a counter, a missing one starts from 0. Concurrent requests don't lose counts.
+     *
+     * The time-to-live is set when the counter is created, the next increments don't move it.
+     *
+     * @param  string                    $key Cache key
+     * @param  int|null                  $ttl Time-to-live in seconds of a new counter, forever when null
+     * @param  int                       $by  Number to add, negative to subtract
+     * @return int|null                  The new value, null when the driver can't do it (see canIncrement())
+     * @throws \InvalidArgumentException If key is invalid
+     */
+    public function increment($key, $ttl = null, int $by = 1)
+    {
+        if (!self::isValidKey($key)) {
+            throw new \InvalidArgumentException("Invalid key: $key");
+        }
+
+        if (!$this->canIncrement()) {
+            return null;
+        }
+
+        $value = static::resolveDriver()->incrementAtomic($this->namespace.$key, $ttl, $by);
+
+        return is_int($value) ? $value : null;
     }
 
     /**

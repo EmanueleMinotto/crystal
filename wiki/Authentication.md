@@ -215,6 +215,7 @@ $mf->post('/login', function ($request, $auth) {
 ```
 
 While locked, even valid credentials are refused; a successful login resets the count.
+Failed attempts are counted like the hits of the [[Rate Limiting]]: without losses on the APCu, array, filesystem, Memcached and Redis [[Cache]] drivers, without locks (so approximately, when many requests arrive at once) on the database and chain drivers and custom ones.
 For other requests, like an API, see [[Rate Limiting]].
 
 ## Remember me

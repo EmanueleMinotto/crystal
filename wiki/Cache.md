@@ -62,6 +62,17 @@ $mf->post('/api/orders', function ($request, $database, $cache) {
 });
 ```
 
+
+### Counters
+
+`increment($key, $ttl = null, $by = 1)` adds to a counter (a missing one starts from 0) and returns the new value. The time-to-live is set when the counter is created, the next increments don't move it, `$by` can be negative:
+
+```php
+$views = $cache->increment('views', 3600);
+```
+
+With the APCu, array, filesystem, Memcached and Redis drivers concurrent requests lose no counts (the filesystem one locks a file of the cache directory). The database and chain drivers and custom ones can't: `canIncrement()` says it and `increment()` returns `null` without counting. The [[Rate Limiting]] and the login throttling of [[Authentication]] use it when available.
+
 ## Choosing a Driver
 
 Call `setDriver` once, at the top of `index.php`. APCu is the default. The driver is shared by every cache instance, namespaced ones included.
