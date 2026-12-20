@@ -610,6 +610,8 @@ return new class () {
             /**
              * Limit the failed login attempts for each identifier and IP address.
              *
+             * Attempts are counted in the cache without locks: with many concurrent requests the limit is approximate.
+             *
              * @param int $maxAttempts  Failed attempts allowed
              * @param int $decaySeconds Seconds before the attempts are reset
              */

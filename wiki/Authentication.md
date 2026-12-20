@@ -215,6 +215,7 @@ $mf->post('/login', function ($request, $auth) {
 ```
 
 While locked, even valid credentials are refused; a successful login resets the count.
+Failed attempts are counted in the [[Cache]] without locks, so a script sending many requests at the same time can try more passwords than the limit before the first count is saved: keep the passwords strong, and use a [[Rate Limiting]] middleware on the login route for a limit by IP address too.
 For other requests, like an API, see [[Rate Limiting]].
 
 ## Remember me
