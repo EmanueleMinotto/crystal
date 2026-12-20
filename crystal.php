@@ -3041,32 +3041,55 @@ return new class () {
                     $port = $parts['port'] ?? ('https' === strtolower($parts['scheme']) ? 443 : 80);
 
                     $response = $this->send($method, $url, $lines, $body, $timeout, 0, true, [$host.':'.$port.':'.$this->publicAddress($host)]);
-                    $location = $response->header('Location');
+                    $step = $this->followRedirect($response, $url, $method, $body, $lines, $hop >= $redirects);
 
-                    if ($hop >= $redirects || $response->status() < 301 || $response->status() > 308 || 304 === $response->status() || is_null($location)) {
+                    if (is_null($step)) {
                         return $response;
                     }
 
-                    $next = $this->location($url, $location);
-
-                    if (!preg_match('~^https?://[^\s]+$~i', $next)) {
-                        throw new RuntimeException('Request failed: redirect to an URL that isn\'t http or https.');
-                    }
-
-                    if (strtolower((string) parse_url($next, PHP_URL_HOST)) !== strtolower($host)) {
-                        $lines = array_values(array_filter($lines, function ($line) {
-                            return 0 !== stripos($line, 'Authorization:');
-                        }));
-                    }
-
-                    // like browsers and curl do, except for 307 and 308
-                    if (!in_array($response->status(), [307, 308], true) && !in_array($method, ['GET', 'HEAD'], true)) {
-                        $method = 'GET';
-                        $body = '';
-                    }
-
-                    $url = $next;
+                    list($url, $method, $body, $lines) = $step;
                 }
+            }
+
+            /**
+             * Request that follows a redirect.
+             *
+             * @param object   $response Response with `status()` and `header()`
+             * @param string[] $lines    Header lines
+             * @param bool     $last     Whether the redirects allowed are over
+             *
+             * @throws RuntimeException When the redirect doesn't go to an http or https URL
+             *
+             * @return array|null URL, method, body and header lines of the next request, null when the response isn't followed
+             */
+            private function followRedirect($response, string $url, string $method, string $body, array $lines, bool $last)
+            {
+                $location = $response->header('Location');
+
+                if ($last || $response->status() < 301 || $response->status() > 308 || 304 === $response->status() || is_null($location)) {
+                    return null;
+                }
+
+                $next = $this->location($url, $location);
+
+                if (!preg_match('~^https?://[^\s]+$~i', $next)) {
+                    throw new RuntimeException('Request failed: redirect to an URL that isn\'t http or https.');
+                }
+
+                // the credentials stay with the host that was asked for
+                if (strtolower((string) parse_url($next, PHP_URL_HOST)) !== strtolower((string) parse_url($url, PHP_URL_HOST))) {
+                    $lines = array_values(array_filter($lines, function ($line) {
+                        return 0 !== stripos($line, 'Authorization:');
+                    }));
+                }
+
+                // like browsers and curl do, except for 307 and 308
+                if (!in_array($response->status(), [307, 308], true) && !in_array($method, ['GET', 'HEAD'], true)) {
+                    $method = 'GET';
+                    $body = '';
+                }
+
+                return [$next, $method, $body, $lines];
             }
 
             /**
