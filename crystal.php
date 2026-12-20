@@ -2854,6 +2854,9 @@ return new class () {
              *   They repeat the whole request: use them with idempotent requests
              * - retry_delay: milliseconds before the first retry, doubled on each one, 200 by default
              * - curl: false to use PHP streams even when the `curl` extension is available
+             * - public_only: true to refuse hosts resolving to private or reserved addresses (loopback, `10.0.0.0/8`,
+             *   `192.168.0.0/16`, link-local like the metadata of the clouds, ...), also in redirects, when the URL comes from
+             *   a user (SSRF). Needs the `curl` extension, `false` by default
              *
              * @param string $method  HTTP method
              * @param string $url     Absolute URL, `http` or `https`
@@ -2866,8 +2869,8 @@ return new class () {
              */
             public function request(string $method, string $url, array $options = [])
             {
-                $options += ['timeout' => 10, 'redirects' => 5, 'retries' => 0, 'retry_delay' => 200, 'curl' => true];
-                $unknown = array_diff(array_keys($options), ['query', 'headers', 'json', 'form', 'body', 'bearer', 'timeout', 'redirects', 'retries', 'retry_delay', 'curl']);
+                $options += ['timeout' => 10, 'redirects' => 5, 'retries' => 0, 'retry_delay' => 200, 'curl' => true, 'public_only' => false];
+                $unknown = array_diff(array_keys($options), ['query', 'headers', 'json', 'form', 'body', 'bearer', 'timeout', 'redirects', 'retries', 'retry_delay', 'curl', 'public_only']);
 
                 if ($unknown) {
                     throw new InvalidArgumentException('Unknown option: '.implode(', ', $unknown));
@@ -2918,7 +2921,9 @@ return new class () {
 
                 for ($attempt = 1; ; $attempt++) {
                     try {
-                        $response = $this->send($method, $url, $lines, $body, max(1, (int) $options['timeout']), max(0, (int) $options['redirects']), (bool) $options['curl']);
+                        $response = $options['public_only']
+                            ? $this->sendToPublicHosts($method, $url, $lines, $body, max(1, (int) $options['timeout']), max(0, (int) $options['redirects']))
+                            : $this->send($method, $url, $lines, $body, max(1, (int) $options['timeout']), max(0, (int) $options['redirects']), (bool) $options['curl']);
                     } catch (RuntimeException $e) {
                         if ($attempt >= $attempts) {
                             throw $e;
@@ -2964,9 +2969,10 @@ return new class () {
             /**
              * Perform a single attempt with the available transport.
              *
-             * @param string[] $lines Header lines
+             * @param string[] $lines   Header lines
+             * @param string[] $resolve Entries `host:port:address` of curl: the connection goes to that address
              */
-            private function send(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, bool $useCurl)
+            private function send(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, bool $useCurl, array $resolve = [])
             {
                 $raw = [];
 
@@ -2993,6 +2999,10 @@ return new class () {
 
                     if ('' !== $body) {
                         curl_setopt($curl, CURLOPT_POSTFIELDS, $body);
+                    }
+
+                    if ($resolve) {
+                        curl_setopt($curl, CURLOPT_RESOLVE, $resolve);
                     }
 
                     $content = curl_exec($curl);
@@ -3032,6 +3042,126 @@ return new class () {
                 fclose($stream);
 
                 return $this->response(0, $received, (string) $content);
+            }
+
+            /**
+             * Perform a request following the redirects one by one: every host must resolve to public addresses only.
+             *
+             * The connection goes to the address that was checked (`CURLOPT_RESOLVE`), so the name can't resolve to another one
+             * when curl connects. The `Authorization` header isn't sent to another host.
+             *
+             * @param string[]      $lines Header lines
+             * @param callable|null $send  Replaces `send()`, to test the redirects without a network
+             */
+            private function sendToPublicHosts(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, $send = null)
+            {
+                if (!function_exists('curl_init')) {
+                    throw new RuntimeException('The public_only option needs the curl extension.');
+                }
+
+                for ($hop = 0; ; $hop++) {
+                    $parts = parse_url($url);
+                    $host = trim((string) ($parts['host'] ?? ''), '[]');
+                    $port = $parts['port'] ?? ('https' === strtolower($parts['scheme']) ? 443 : 80);
+
+                    $response = call_user_func($send ?? [$this, 'send'], $method, $url, $lines, $body, $timeout, 0, true, [$host.':'.$port.':'.$this->publicAddress($host)]);
+                    $step = $this->followRedirect($response, $url, $method, $body, $lines, $hop >= $redirects);
+
+                    if (is_null($step)) {
+                        return $response;
+                    }
+
+                    list($url, $method, $body, $lines) = $step;
+                }
+            }
+
+            /**
+             * Request that follows a redirect.
+             *
+             * @param object   $response Response with `status()` and `header()`
+             * @param string[] $lines    Header lines
+             * @param bool     $last     Whether the redirects allowed are over
+             *
+             * @throws RuntimeException When the redirect doesn't go to an http or https URL
+             *
+             * @return array|null URL, method, body and header lines of the next request, null when the response isn't followed
+             */
+            private function followRedirect($response, string $url, string $method, string $body, array $lines, bool $last)
+            {
+                $location = $response->header('Location');
+
+                if ($last || $response->status() < 301 || $response->status() > 308 || 304 === $response->status() || is_null($location)) {
+                    return null;
+                }
+
+                $next = $this->location($url, $location);
+
+                if (!preg_match('~^https?://[^\s]+$~i', $next)) {
+                    throw new RuntimeException('Request failed: redirect to an URL that isn\'t http or https.');
+                }
+
+                // the credentials stay with the host that was asked for
+                if (strtolower((string) parse_url($next, PHP_URL_HOST)) !== strtolower((string) parse_url($url, PHP_URL_HOST))) {
+                    $lines = array_values(array_filter($lines, function ($line) {
+                        return 0 !== stripos($line, 'Authorization:');
+                    }));
+                }
+
+                // like browsers and curl do, except for 307 and 308
+                if (!in_array($response->status(), [307, 308], true) && !in_array($method, ['GET', 'HEAD'], true)) {
+                    $method = 'GET';
+                    $body = '';
+                }
+
+                return [$next, $method, $body, $lines];
+            }
+
+            /**
+             * The address a host resolves to, when all of them are public.
+             *
+             * @throws RuntimeException When the host doesn't resolve or one of its addresses is private or reserved
+             */
+            private function publicAddress(string $host): string
+            {
+                // curl is pinned to one of these (IPv4) addresses, so the AAAA records of the name are never used
+                $addresses = false !== filter_var($host, FILTER_VALIDATE_IP) ? [$host] : (array) @gethostbynamel($host);
+
+                if (!$addresses) {
+                    throw new RuntimeException('Request failed: the host '.$host.' can\'t be resolved.');
+                }
+
+                foreach ($addresses as $address) {
+                    if (false === filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+                        throw new RuntimeException('Request failed: the host '.$host.' is a private or reserved address.');
+                    }
+                }
+
+                return $addresses[0];
+            }
+
+            /**
+             * Absolute URL of the `Location` header of a response.
+             */
+            private function location(string $base, string $location): string
+            {
+                if (preg_match('~^[a-z][a-z0-9+.-]*:~i', $location)) {
+                    return $location;
+                }
+
+                $parts = parse_url($base);
+                $origin = $parts['scheme'].'://'.$parts['host'].(isset($parts['port']) ? ':'.$parts['port'] : '');
+
+                if (0 === strpos($location, '//')) {
+                    return $parts['scheme'].':'.$location;
+                }
+
+                if (0 === strpos($location, '/')) {
+                    return $origin.$location;
+                }
+
+                $directory = substr($parts['path'] ?? '/', 0, (int) strrpos($parts['path'] ?? '/', '/') + 1);
+
+                return $origin.$directory.$location;
             }
 
             /**
