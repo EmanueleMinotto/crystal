@@ -496,6 +496,16 @@ $deps['queue'] = new class ($deps) {
             )
         );
 
+        // the workers look for the next job by queue and availability
+        $index = sprintf('CREATE INDEX %s ON %s (queue_name, failed_at, available_at)', $database->quoteIdentifier(str_replace('.', '_', $this->options['table']).'_next'), $this->table());
+
+        try {
+            // MySQL has no IF NOT EXISTS for the indexes
+            $database->query('mysql' === $database->driver() ? $index : str_replace('CREATE INDEX', 'CREATE INDEX IF NOT EXISTS', $index));
+        } catch (PDOException $exception) {
+            // already created
+        }
+
         $this->ready = true;
     }
 
