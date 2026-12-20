@@ -678,6 +678,11 @@ return new class () {
                 };
 
                 $this->setRememberProvider(function ($selector, $hash, $id, $expires) use ($database, $table) {
+                    // the tokens of the users who never came back are removed from time to time
+                    if (1 === mt_rand(1, 20)) {
+                        $database()->query(sprintf('DELETE FROM %s WHERE expires < ?', $database()->quoteIdentifier($table)), [time()]);
+                    }
+
                     $database()->create($table, [
                         'selector' => $selector,
                         'hash' => $hash,
@@ -4447,6 +4452,24 @@ return new class () {
             private static $driver;
 
             /**
+             * Whether `select()` accepts only column names, `ORDER BY` terms and numeric limits.
+             *
+             * @var bool
+             */
+            private static $strict = false;
+
+            /**
+             * Make `select()` refuse the fields, the order and the limit that aren't plain names and numbers,
+             * they're SQL otherwise: turn it on when they come from the request.
+             *
+             * @throws InvalidArgumentException From `select()`, for the values it refuses
+             */
+            public static function strictSelect(bool $enabled = true)
+            {
+                static::$strict = $enabled;
+            }
+
+            /**
              * Set a shared PDO connection.
              */
             public static function setPdo(PDO $pdo)
@@ -4539,6 +4562,10 @@ return new class () {
                     $fields = '*';
                 }
 
+                if (static::$strict) {
+                    $this->checkSelect(is_array($fields) ? implode(', ', $fields) : $fields, $order, $limit);
+                }
+
                 if (is_scalar($fields) && preg_match('/[a-zA-Z0-9\_]+/', $fields)) {
                     $fields = [$fields];
                 }
@@ -4571,6 +4598,28 @@ return new class () {
                 }
 
                 return $this->query($sql, $params);
+            }
+
+            /**
+             * Refuse what isn't a plain list of columns, `ORDER BY` terms or a numeric limit (see `strictSelect()`).
+             *
+             * @throws InvalidArgumentException
+             */
+            private function checkSelect($fields, $order, $limit)
+            {
+                $name = '[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)?';
+
+                if (!preg_match('/^\s*(?:\*|'.$name.')(?:\s*,\s*(?:\*|'.$name.'))*\s*$/D', (string) $fields)) {
+                    throw new InvalidArgumentException('The fields of select() must be column names.');
+                }
+
+                if (!empty($order) && !preg_match('/^\s*'.$name.'(?:\s+(?:ASC|DESC))?(?:\s*,\s*'.$name.'(?:\s+(?:ASC|DESC))?)*\s*$/Di', (string) $order)) {
+                    throw new InvalidArgumentException('The order of select() must be column names with ASC or DESC.');
+                }
+
+                if (!empty($limit) && !preg_match('/^\s*[0-9]+(?:\s*(?:,|OFFSET)\s*[0-9]+)?\s*$/Di', (string) $limit)) {
+                    throw new InvalidArgumentException('The limit of select() must be a number.');
+                }
             }
 
             /**
@@ -11249,12 +11298,8 @@ return new class () {
                     $key = 'crystal_scheduler.'.sha1($name);
 
                     // still running: not in the results
-                    if (!is_null($cache) && $cache->has($key)) {
+                    if (!is_null($cache) && $this->busy($cache, $key, $lock)) {
                         continue;
-                    }
-
-                    if (!is_null($cache)) {
-                        $cache->set($key, true, $lock);
                     }
 
                     try {
@@ -11280,6 +11325,27 @@ return new class () {
                 }
 
                 return $results;
+            }
+
+            /**
+             * Take the lock of a task: true when another process holds it (the task is skipped), false when it's taken.
+             *
+             * With a driver counting without losing counts the first process to increment wins, so two crons
+             * starting together can't both take it; the others check and set, with a short window between the two.
+             */
+            private function busy($cache, string $key, int $lock): bool
+            {
+                if (is_object($cache) && method_exists($cache, 'canIncrement') && $cache->canIncrement()) {
+                    return 1 !== $cache->increment($key, $lock);
+                }
+
+                if ($cache->has($key)) {
+                    return true;
+                }
+
+                $cache->set($key, true, $lock);
+
+                return false;
             }
 
             /**
@@ -12454,12 +12520,21 @@ return new class () {
             private $executables = '/^(php\d*|phtml|phar|pht|phps|cgi|pl|py|rb|sh|bash|exe|bat|cmd|com|jsp|asp|aspx|htaccess)$/i';
 
             /**
+             * Extensions of the files a browser runs when it opens them, refused with `block_active`.
+             *
+             * @var string
+             */
+            private $active = '/^(html?|xhtml|shtml|svgz?|xml|xsl|js|mjs)$/i';
+
+            /**
              * Check an uploaded file.
              *
              * Options:
              * - max_size: maximum size in bytes, 2 MB by default
              * - types: allowed types detected from the content, like `image/png` or `image/*`, any by default
              * - extensions: allowed extensions of the name sent by the client, like `csv`, any by default
+             * - block_active: refuse the files a browser runs when it opens them (HTML, SVG, XML, JavaScript), by
+             *   extension and by type, `false` by default: use it when the directory is served by the website
              *
              * @param array|null $file    Item of `$_FILES`, like the one returned by `request->file()`
              * @param array      $options Options
@@ -12536,13 +12611,13 @@ return new class () {
              */
             private function inspect($file, array $options)
             {
-                $unknown = array_diff_key($options, ['max_size' => 1, 'types' => 1, 'extensions' => 1]);
+                $unknown = array_diff_key($options, ['max_size' => 1, 'types' => 1, 'extensions' => 1, 'block_active' => 1]);
 
                 if (!empty($unknown)) {
                     throw new InvalidArgumentException(sprintf('Unknown upload options: %s.', implode(', ', array_keys($unknown))));
                 }
 
-                $options += ['max_size' => 2097152, 'types' => [], 'extensions' => []];
+                $options += ['max_size' => 2097152, 'types' => [], 'extensions' => [], 'block_active' => false];
 
                 if (!is_array($file) || !isset($file['error'], $file['tmp_name'], $file['name']) || is_array($file['error']) || !is_string($file['tmp_name'])) {
                     return [422, 'No file was uploaded.'];
@@ -12580,6 +12655,24 @@ return new class () {
                 foreach (array_slice(explode('.', basename(str_replace('\\', '/', (string) $file['name']))), 1) as $part) {
                     if (preg_match($this->executables, $part)) {
                         return [415, 'This type of file is not allowed.'];
+                    }
+                }
+
+                if ($options['block_active']) {
+                    $type = (string) $this->type($file['tmp_name']);
+
+                    if (preg_match($this->active, $extension) || preg_match('#^(text/(html|xml|javascript)|application/(xhtml\+xml|xml|javascript)|image/svg)#', $type)) {
+                        return [415, 'This type of file is not allowed.'];
+                    }
+
+                    // the detection depends on the version of libmagic: the files that aren't a known binary format are
+                    // checked by what they start with
+                    if (!preg_match('#^(image|audio|video)/|^application/(pdf|zip)$#', $type)) {
+                        $head = (string) @file_get_contents($file['tmp_name'], false, null, 0, 2048);
+
+                        if (preg_match('/<\s*(?:svg|html|script|iframe|body|head|!doctype\s+html|\?xml)/i', $head)) {
+                            return [415, 'This type of file is not allowed.'];
+                        }
                     }
                 }
 

@@ -288,6 +288,11 @@ $deps['auth'] = new class ($deps) {
         };
 
         $this->setRememberProvider(function ($selector, $hash, $id, $expires) use ($database, $table) {
+            // the tokens of the users who never came back are removed from time to time
+            if (1 === mt_rand(1, 20)) {
+                $database()->query(sprintf('DELETE FROM %s WHERE expires < ?', $database()->quoteIdentifier($table)), [time()]);
+            }
+
             $database()->create($table, [
                 'selector' => $selector,
                 'hash' => $hash,
