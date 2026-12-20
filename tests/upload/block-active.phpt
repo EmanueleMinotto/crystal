@@ -36,12 +36,15 @@ $mf(function () use ($mf) {
     echo $try($file('a.txt', '<html><body><script>alert(1)</script></body></html>'), $block), "\n";
     echo $try($file('a.png', $svg), $block), "\n";
     echo $try($file('a.SVG', 'text'), $block), "\n";
+    // the detection of the type depends on libmagic: the beginning of the text files is checked too
+    echo $try($file('a.txt', 'x <svg onload=alert(1)>'), $block), "\n";
     echo $try($file('a.txt', 'hello'), $block), "\n";
 });
 
 ?>
 --EXPECT--
 stored html
+415
 415
 415
 415
