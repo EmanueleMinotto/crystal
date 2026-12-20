@@ -24,7 +24,7 @@ $processes = [];
 
 for ($i = 0; $i < 4; $i++) {
     $processes[] = proc_open(
-        [PHP_BINARY, '-r', $code],
+        escapeshellarg(PHP_BINARY).' -r '.escapeshellarg($code),
         [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
         $pipes
     );
