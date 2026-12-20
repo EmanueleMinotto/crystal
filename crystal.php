@@ -7937,13 +7937,13 @@ return new class () {
 
                     if ($final) {
                         $database->query(
-                            sprintf('UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ?', $this->table()),
-                            [time(), $error, $row['id']]
+                            sprintf('UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ? AND reservation = ?', $this->table()),
+                            [time(), $error, $row['id'], $row['reservation']]
                         );
                     } else {
                         $database->query(
-                            sprintf('UPDATE %s SET available_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ?', $this->table()),
-                            [time() + $this->options['backoff'] * $job['attempts'], $error, $row['id']]
+                            sprintf('UPDATE %s SET available_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ? AND reservation = ?', $this->table()),
+                            [time() + $this->options['backoff'] * $job['attempts'], $error, $row['id'], $row['reservation']]
                         );
                     }
 
@@ -7956,7 +7956,11 @@ return new class () {
                     return;
                 }
 
-                $database->delete($this->options['table'], $row['id']);
+                // only the worker holding the reservation deletes the job: after `retry_after` another one may have taken it
+                $database->query(
+                    sprintf('DELETE FROM %s WHERE id = ? AND reservation = ?', $this->table()),
+                    [$row['id'], $row['reservation']]
+                );
             }
 
             /**
