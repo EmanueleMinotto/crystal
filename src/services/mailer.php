@@ -12,7 +12,19 @@
  * @see https://www.rfc-editor.org/rfc/rfc5321 (SMTP)
  * @see https://www.rfc-editor.org/rfc/rfc2045 (MIME)
  */
-$deps['mailer'] = new class () {
+$deps['mailer'] = new class ($deps) {
+    /**
+     * Dynamic set of dependencies, used to retrieve the listener service.
+     *
+     * @var array
+     */
+    private $deps;
+
+    public function __construct(array &$deps = [])
+    {
+        $this->deps = &$deps;
+    }
+
     /**
      * Active driver instance.
      *
@@ -270,7 +282,12 @@ $deps['mailer'] = new class () {
             $this->setDriver('mail');
         }
 
-        return (bool) $this->driver->send($this->compose($message));
+        $composed = $this->compose($message);
+        $sent = (bool) $this->driver->send($composed);
+
+        $this->emit('mailer:sent', ['message' => $message, 'sent' => $sent]);
+
+        return $sent;
     }
 
     /**
@@ -476,5 +493,17 @@ $deps['mailer'] = new class () {
             'headers' => $headers,
             'body' => $content[1],
         ];
+    }
+
+    /**
+     * Dispatch an event of the service, when the listener service can do it.
+     */
+    private function emit(string $name, array $data = [])
+    {
+        $listener = $this->deps['listener'] ?? null;
+
+        if (is_object($listener) && method_exists($listener, 'emit')) {
+            $listener->emit($name, $data);
+        }
     }
 };

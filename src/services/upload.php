@@ -14,7 +14,19 @@
  *
  * @link https://www.php.net/manual/en/features.file-upload.php
  */
-$deps['upload'] = new class () {
+$deps['upload'] = new class ($deps) {
+    /**
+     * Dynamic set of dependencies, used to retrieve the listener service.
+     *
+     * @var array
+     */
+    private $deps;
+
+    public function __construct(array &$deps = [])
+    {
+        $this->deps = &$deps;
+    }
+
     /**
      * Extensions of the most common types.
      *
@@ -102,13 +114,17 @@ $deps['upload'] = new class () {
             $this->fail(500, 'The uploaded file can\'t be stored.');
         }
 
-        return [
+        $stored = [
             'name' => $name,
             'path' => $path,
             'original' => basename(str_replace('\\', '/', (string) $file['name'])),
             'type' => $type,
             'size' => $size,
         ];
+
+        $this->emit('upload:stored', ['file' => $stored]);
+
+        return $stored;
     }
 
     /**
@@ -236,5 +252,17 @@ $deps['upload'] = new class () {
                 return $this->status;
             }
         };
+    }
+
+    /**
+     * Dispatch an event of the service, when the listener service can do it.
+     */
+    private function emit(string $name, array $data = [])
+    {
+        $listener = $this->deps['listener'] ?? null;
+
+        if (is_object($listener) && method_exists($listener, 'emit')) {
+            $listener->emit($name, $data);
+        }
     }
 };

@@ -119,8 +119,12 @@ $deps['scheduler'] = new class ($deps) {
                 call_user_func($this->tasks[$name]['callback']);
 
                 $results[$name] = null;
+
+                $this->emit('scheduler:ran', ['task' => $name]);
             } catch (Throwable $exception) {
                 $results[$name] = $exception;
+
+                $this->emit('scheduler:failed', ['task' => $name, 'exception' => $exception]);
                 $errors = $this->deps['errors'] ?? null;
 
                 if (is_object($errors) && method_exists($errors, 'report')) {
@@ -211,5 +215,17 @@ $deps['scheduler'] = new class ($deps) {
         }
 
         return $matched;
+    }
+
+    /**
+     * Dispatch an event of the service, when the listener service can do it.
+     */
+    private function emit(string $name, array $data = [])
+    {
+        $listener = $this->deps['listener'] ?? null;
+
+        if (is_object($listener) && method_exists($listener, 'emit')) {
+            $listener->emit($name, $data);
+        }
     }
 };
