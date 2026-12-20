@@ -233,9 +233,10 @@ $deps['client'] = new class () {
      * The connection goes to the address that was checked (`CURLOPT_RESOLVE`), so the name can't resolve to another one
      * when curl connects. The `Authorization` header isn't sent to another host.
      *
-     * @param string[] $lines Header lines
+     * @param string[]      $lines Header lines
+     * @param callable|null $send  Replaces `send()`, to test the redirects without a network
      */
-    private function sendToPublicHosts(string $method, string $url, array $lines, string $body, int $timeout, int $redirects)
+    private function sendToPublicHosts(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, $send = null)
     {
         if (!function_exists('curl_init')) {
             throw new RuntimeException('The public_only option needs the curl extension.');
@@ -246,7 +247,7 @@ $deps['client'] = new class () {
             $host = trim((string) ($parts['host'] ?? ''), '[]');
             $port = $parts['port'] ?? ('https' === strtolower($parts['scheme']) ? 443 : 80);
 
-            $response = $this->send($method, $url, $lines, $body, $timeout, 0, true, [$host.':'.$port.':'.$this->publicAddress($host)]);
+            $response = call_user_func($send ?? [$this, 'send'], $method, $url, $lines, $body, $timeout, 0, true, [$host.':'.$port.':'.$this->publicAddress($host)]);
             $step = $this->followRedirect($response, $url, $method, $body, $lines, $hop >= $redirects);
 
             if (is_null($step)) {

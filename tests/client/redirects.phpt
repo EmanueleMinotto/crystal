@@ -61,6 +61,39 @@ $mf(function () use ($mf) {
     // another host doesn't get the credentials
     echo $show($step(302, 'https://other.test/x')), "\n";
 
+    // the whole chain: every hop is checked and pinned, the redirects have a limit
+    $chain = new ReflectionMethod($client, 'sendToPublicHosts');
+    if (PHP_VERSION_ID < 80100) {
+        $chain->setAccessible(true);
+    }
+
+    $run = function ($redirects, $statuses) use ($chain, $client, $response, $lines) {
+        $sent = [];
+        $send = function ($method, $url, $lines, $body, $timeout, $redirects, $curl, $resolve) use (&$sent, &$statuses, $response) {
+            $sent[] = $method.' '.$url.' '.implode(',', $resolve);
+
+            return $response(array_shift($statuses), '/next');
+        };
+        $last = $chain->invoke($client, 'POST', 'http://93.184.216.34/start', $lines, 'body', 5, $redirects, $send);
+        echo implode("\n", $sent), "\n", $last->status(), "\n";
+    };
+
+    $run(5, [302, 307, 200]);
+    $run(1, [302, 302, 200]);
+
+    // a host that doesn't resolve is refused
+    $address = new ReflectionMethod($client, 'publicAddress');
+    if (PHP_VERSION_ID < 80100) {
+        $address->setAccessible(true);
+    }
+
+    try {
+        $address->invoke($client, 'host.invalid');
+        echo "resolved\n";
+    } catch (RuntimeException $e) {
+        echo "refused\n";
+    }
+
     // other schemes are refused
     try {
         $step(302, 'ftp://other.test/x');
@@ -81,4 +114,12 @@ http://example.com/x | POST | 'body' | Authorization: Bearer x,X-Custom: 1
 http://example.com/x | POST | 'body' | Authorization: Bearer x,X-Custom: 1
 http://example.com/x | GET | 'body' | Authorization: Bearer x,X-Custom: 1
 https://other.test/x | GET | '' | X-Custom: 1
+POST http://93.184.216.34/start 93.184.216.34:80:93.184.216.34
+GET http://93.184.216.34/next 93.184.216.34:80:93.184.216.34
+GET http://93.184.216.34/next 93.184.216.34:80:93.184.216.34
+200
+POST http://93.184.216.34/start 93.184.216.34:80:93.184.216.34
+GET http://93.184.216.34/next 93.184.216.34:80:93.184.216.34
+302
+refused
 Request failed: redirect to an URL that isn't http or https.
