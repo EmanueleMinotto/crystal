@@ -53,6 +53,8 @@ $listener->on('order:paid', function ($event, $name, $dispatcher) {
 $listener->off('order:paid'); // removes all the listeners of the event
 ```
 
+`$listener->listening('order:paid')` tells whether an event has listeners, to skip the work of building it.
+
 `$mf('listener')` is always the same instance, so add listeners in one place and dispatch from another.
 
 ## Changing the event

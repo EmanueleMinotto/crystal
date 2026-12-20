@@ -80,6 +80,12 @@ foreach ($scheduler->run() as $name => $exception) {
 }
 ```
 
+## Events
+
+With the [[Event Listener]], the scheduler dispatches `scheduler:ran` (`task`) after a task and `scheduler:failed` (`task`, `exception`) when it throws.
+
+See the [[Event Listener]] for how to listen to them.
+
 ## Details
 
 -   times use PHP's default timezone (`date_default_timezone_set()`), not the server's like cron

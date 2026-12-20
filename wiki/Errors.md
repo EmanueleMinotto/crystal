@@ -124,6 +124,12 @@ With `problem`, JSON responses follow [RFC 9457](https://www.rfc-editor.org/rfc/
 
 Warnings and notices become `ErrorException`, handled like any exception. Errors silenced with `@`, excluded by `error_reporting`, and deprecations aren't converted. Fatal errors (like exhausted memory) can't be handled.
 
+## Events
+
+With the [[Event Listener]], `report()` dispatches `error:reported` (`exception`) before the exception is logged or passed to the reporter: it's the place for notifications of the exceptions of routes, jobs and tasks.
+
+See the [[Event Listener]] for how to listen to them.
+
 ## Details
 
 -   `isEnabled()` and `isDebug()` tell whether the handlers are installed and whether the details are shown, `hasSent()` whether an error response was already sent (the route callbacks aren't invoked after it)

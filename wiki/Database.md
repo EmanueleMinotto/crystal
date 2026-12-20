@@ -306,6 +306,14 @@ $database->quoteIdentifier('app.users');   // `app`.`users` on MySQL
 
 `driver()` returns the PDO driver name (`mysql`, `sqlite`, ...), to write SQL for a specific database.
 
+## Events
+
+With the [[Event Listener]], `create()` dispatches `database:created` (`table`, `values`, `id`), `update()` `database:updated` (`table`, `values`, `where`, `params`) and `delete()` `database:deleted` (`table`, `where`, `params`).
+
+The query builder doesn't dispatch them, and the tables of the [[Queue]] and of the [[Migrations]] do.
+
+See the [[Event Listener]] for how to listen to them.
+
 ## Details
 
 -   `setPdo()` sets the `ERRMODE_EXCEPTION` and `ATTR_STRINGIFY_FETCHES` attributes of the connection

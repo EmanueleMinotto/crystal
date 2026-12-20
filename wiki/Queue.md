@@ -141,6 +141,22 @@ $mf('queue')->configure([
 
 Unknown options throw `InvalidArgumentException`.
 
+## Events
+
+With the [[Event Listener]], the queue dispatches `queue:pushed` (`id`, `job`, `queue`, `payload`), `queue:processing` and `queue:processed` (`job`, with `id`, `queue`, `name` and `attempts`, and `payload`) and `queue:failed` (`job`, `payload`, `exception`, `final`: no more retries).
+
+```php
+$mf('listener')->on('queue:failed', function ($event) use ($mf) {
+    if ($event->final) {
+        $mf('logger')->critical('Job {name} failed', ['name' => $event->job['name']]);
+    }
+
+    return $event;
+});
+```
+
+See the [[Event Listener]] for how to listen to them.
+
 ## Details
 
 -   one worker takes each job, so several workers can run together

@@ -160,3 +160,9 @@ $mf('queue')->push('send-email', [
 ```
 
 The payload is stored as JSON: attach paths, not contents.
+
+## Events
+
+With the [[Event Listener]], `send()` dispatches `mailer:sent` (`message`, the array given to `send()`, and `sent`, the result of the driver). Exceptions of the driver have no event.
+
+See the [[Event Listener]] for how to listen to them.

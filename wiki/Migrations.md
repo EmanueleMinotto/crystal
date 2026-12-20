@@ -146,3 +146,9 @@ $migrations->setTable('my_migrations');
 Each migration runs in a [transaction](Database#transactions): if it throws, the changes are reverted, the migration isn't marked as applied and the exception stops the next ones.
 
 MySQL and some other databases [implicitly commit](https://dev.mysql.com/doc/refman/8.0/en/implicit-commit.html) on statements like `CREATE TABLE`, so changes before a failure can't be reverted: prefer one schema change per migration.
+
+## Events
+
+With the [[Event Listener]], the service dispatches `migrations:migrated` and `migrations:rolledback` (`version`) after each migration. Their rows in the tracking table dispatch the `database:*` events too.
+
+See the [[Event Listener]] for how to listen to them.
