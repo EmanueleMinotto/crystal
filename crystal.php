@@ -10313,11 +10313,14 @@ return new class () {
             /**
              * Store the values of a form for the next request, so the form can be
              * shown again with them. Fields containing "password" aren't stored.
+             *
+             * @param array    $input  Values of the form, by field name
+             * @param string[] $except Other fields not to store, like `card_number` or `token`
              */
-            public function flashInput(array $input)
+            public function flashInput(array $input, array $except = [])
             {
-                $this->flash('crystal:input', array_filter($input, function ($field) {
-                    return false === stripos((string) $field, 'password');
+                $this->flash('crystal:input', array_filter($input, function ($field) use ($except) {
+                    return false === stripos((string) $field, 'password') && !in_array($field, $except, true);
                 }, ARRAY_FILTER_USE_KEY));
             }
 
