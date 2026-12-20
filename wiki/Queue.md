@@ -37,6 +37,18 @@ $queue->push('welcome-email', ['to' => '...'], 0, 'emails'); // another queue
 
 The `crystal_jobs` table is created on first use.
 
+`pushUnique()` has the same arguments and adds the job only if the same one (name, payload and queue) is already waiting, so a double click or a repeated webhook queue it once. It returns the id of the existing job when there is one; once the job is done a new one can be added, while a failed one blocks it until `retry()` or `forget()`.
+`pushMany($jobs, $queue = 'default')` adds many jobs, all or none: each is `[$job, $payload, $delay]` (payload and delay are optional) and the ids come back in the same order.
+
+```php
+$queue->pushUnique('rebuild-index', ['site' => 12]);
+
+$ids = $queue->pushMany([
+    ['welcome-email', ['to' => 'a@example.com']],
+    ['welcome-email', ['to' => 'b@example.com'], 600],
+], 'emails');
+```
+
 ## Handling jobs
 
 A handler is registered by job name and receives the payload and the job (`id`, `queue`, `name`, `attempts`).
@@ -84,6 +96,14 @@ Run it every minute with cron (or from the [[Scheduler]], for a single crontab e
 * * * * * php /var/www/app/bin/worker.php
 ```
 
+### Priorities
+
+`work()` takes a list of queues too: a job of the first one is always taken before the jobs of the next ones.
+
+```php
+$queue->work(['urgent', 'default', 'reports'], 0, 50);
+```
+
 ## Failures and retries
 
 When a handler throws, the job is retried after `backoff × attempts` seconds, until `tries` attempts. Then it stays failed, with its error.
@@ -98,6 +118,13 @@ foreach ($queue->failed() as $job) {
 $queue->retry($id);
 ```
 
+A job can have its own `tries` and `backoff`, given to `handle()`: they replace the options of the queue for this job.
+`backoff` can be a list with the seconds of each attempt, the last one is used for the next attempts.
+
+```php
+$queue->handle('webhook', $handler, ['tries' => 6, 'backoff' => [10, 60, 300, 3600]]);
+```
+
 Exceptions are reported by [[Errors]] too, so they reach the [[Logger]].
 `size($queue = 'default')` counts jobs not failed, delayed ones included.
 
@@ -107,7 +134,7 @@ Exceptions are reported by [[Errors]] too, so they reach the [[Logger]].
 $mf('queue')->configure([
     'table' => 'jobs',      // table of the jobs, default crystal_jobs
     'tries' => 5,           // attempts before a job fails, default 3
-    'backoff' => 120,       // seconds multiplied by the attempts, default 60
+    'backoff' => 120,       // seconds multiplied by the attempts, or a list [10, 60, 300], default 60
     'retry_after' => 600,   // seconds before a job taken and never finished runs again, default 300
 ]);
 ```

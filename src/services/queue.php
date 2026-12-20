@@ -25,6 +25,13 @@ $deps['queue'] = new class ($deps) {
     private $handlers = [];
 
     /**
+     * Options of the handlers, job name => `tries` and `backoff`.
+     *
+     * @var array[]
+     */
+    private $handlerOptions = [];
+
+    /**
      * Options, see `configure()`.
      *
      * @var array
@@ -57,7 +64,8 @@ $deps['queue'] = new class ($deps) {
      * Options:
      * - table: table of the jobs
      * - tries: attempts before a job is marked as failed
-     * - backoff: seconds waited before a new attempt, multiplied by the attempts already made
+     * - backoff: seconds waited before a new attempt, multiplied by the attempts already made, or a list
+     *   with the seconds of each attempt (`[10, 60, 300]`, the last one is used for the next attempts)
      * - retry_after: seconds after which a job taken by a worker that never finished it is processed again
      *
      * @throws InvalidArgumentException For unknown options
@@ -77,10 +85,19 @@ $deps['queue'] = new class ($deps) {
     /**
      * Register the handler of a job, it receives the payload and the job
      * (id, queue, name and attempts) and can throw an exception to fail.
+     *
+     * @param array $options `tries` and `backoff` of this job, instead of the ones of `configure()`
      */
-    public function handle(string $job, callable $handler)
+    public function handle(string $job, callable $handler, array $options = [])
     {
+        $unknown = array_diff_key($options, ['tries' => 1, 'backoff' => 1]);
+
+        if (!empty($unknown)) {
+            throw new InvalidArgumentException(sprintf('Unknown job options: %s.', implode(', ', array_keys($unknown))));
+        }
+
         $this->handlers[$job] = $handler;
+        $this->handlerOptions[$job] = $options;
     }
 
     /**
@@ -97,40 +114,82 @@ $deps['queue'] = new class ($deps) {
      */
     public function push(string $job, array $payload = [], int $delay = 0, string $queue = 'default'): string
     {
-        $encoded = json_encode($payload);
-
-        if (false === $encoded) {
-            throw new InvalidArgumentException('The payload of the job can\'t be encoded as JSON: '.json_last_error_msg().'.');
-        }
+        $encoded = $this->encode($payload);
 
         $this->prepare();
 
         $now = time();
         $id = sprintf('%010d%06d%s', $now, (int) (fmod(microtime(true), 1) * 1000000), bin2hex(random_bytes(3)));
 
-        $this->service('database')->create($this->options['table'], [
-            'id' => $id,
-            'queue_name' => $queue,
-            'job_name' => $job,
-            'payload' => $encoded,
-            'attempts' => 0,
-            'available_at' => $now + max(0, $delay),
-            'created_at' => $now,
-        ]);
+        return $this->insert($id, $job, $encoded, $delay, $queue);
+    }
 
-        return $id;
+    /**
+     * Add a job unless the same one (same name, payload and queue) is already waiting, or failed
+     * and not retried or forgotten: a double click or a repeated webhook queue it once.
+     *
+     * @return string Id of the job, the one of the existing job when there is one
+     */
+    public function pushUnique(string $job, array $payload = [], int $delay = 0, string $queue = 'default'): string
+    {
+        $encoded = $this->encode($payload);
+
+        $this->prepare();
+
+        // 40 characters, the size of the id column
+        $id = 'u'.substr(sha1(json_encode([$queue, $job, $encoded])), 0, 39);
+
+        if (!is_null($this->service('database')->read($this->options['table'], $id))) {
+            return $id;
+        }
+
+        try {
+            return $this->insert($id, $job, $encoded, $delay, $queue);
+        } catch (PDOException $exception) {
+            // another process added it in the meantime
+            if (!is_null($this->service('database')->read($this->options['table'], $id))) {
+                return $id;
+            }
+
+            throw $exception;
+        }
+    }
+
+    /**
+     * Add many jobs at once: all of them or none.
+     *
+     * @param array[] $jobs  Each one is `[$job, $payload, $delay]`, the payload and the delay are optional
+     * @param string  $queue Name of the queue
+     *
+     * @return string[] Ids of the jobs, in the same order
+     */
+    public function pushMany(array $jobs, string $queue = 'default'): array
+    {
+        $this->prepare();
+
+        return $this->service('database')->transactional(function () use ($jobs, $queue) {
+            $ids = [];
+
+            foreach ($jobs as $job) {
+                $job = array_values((array) $job);
+                $ids[] = $this->push((string) $job[0], (array) ($job[1] ?? []), (int) ($job[2] ?? 0), $queue);
+            }
+
+            return $ids;
+        });
     }
 
     /**
      * Process the jobs of a queue that are ready, the oldest first.
      *
-     * @param string $queue   Name of the queue
-     * @param int    $max     Maximum number of jobs, 0 for no limit
-     * @param int    $seconds Seconds after which no new job is taken, 0 for no limit
+     * @param string|string[] $queue   Name of the queue, or the names of many in order of priority: a job of
+     *                                 the first queue is always taken before the ones of the next queues
+     * @param int             $max     Maximum number of jobs, 0 for no limit
+     * @param int             $seconds Seconds after which no new job is taken, 0 for no limit
      *
      * @return int Number of jobs taken, including the ones that failed
      */
-    public function work(string $queue = 'default', int $max = 0, int $seconds = 0): int
+    public function work($queue = 'default', int $max = 0, int $seconds = 0): int
     {
         $this->prepare();
 
@@ -138,7 +197,15 @@ $deps['queue'] = new class ($deps) {
         $count = 0;
 
         while ((0 === $max || $count < $max) && (0 === $seconds || time() - $started < $seconds)) {
-            $job = $this->reserve($queue);
+            $job = null;
+
+            foreach ((array) $queue as $name) {
+                $job = $this->reserve((string) $name);
+
+                if (!is_null($job)) {
+                    break;
+                }
+            }
 
             if (is_null($job)) {
                 break;
@@ -230,13 +297,24 @@ $deps['queue'] = new class ($deps) {
 
         // a job that stopped its worker (fatal error, time limit) never reaches the catch of process(): after the last
         // attempt it's failed here, or it would be taken again forever
+        $custom = array_keys(array_filter($this->handlerOptions, function ($options) {
+            return isset($options['tries']);
+        }));
+        $stalled = 'UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE queue_name = ? AND failed_at IS NULL AND attempts >= ? AND reserved_at IS NOT NULL AND reserved_at <= ?';
+        $stopped = [$now, 'The worker stopped before the job finished.', $queue];
+
+        // jobs with their own tries are checked apart
         $database->query(
-            sprintf(
-                'UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE queue_name = ? AND failed_at IS NULL AND attempts >= ? AND reserved_at IS NOT NULL AND reserved_at <= ?',
-                $this->table()
-            ),
-            [$now, 'The worker stopped before the job finished.', $queue, $this->options['tries'], $now - $this->options['retry_after']]
+            sprintf($stalled, $this->table()).($custom ? ' AND job_name NOT IN ('.implode(', ', array_fill(0, count($custom), '?')).')' : ''),
+            array_merge($stopped, [$this->options['tries'], $now - $this->options['retry_after']], $custom)
         );
+
+        foreach ($custom as $name) {
+            $database->query(
+                sprintf($stalled, $this->table()).' AND job_name = ?',
+                array_merge($stopped, [$this->tries($name), $now - $this->options['retry_after'], $name])
+            );
+        }
 
         $rows = $database->query(
             sprintf('SELECT * FROM %s WHERE queue_name = ? AND %s ORDER BY available_at, id LIMIT 1', $this->table(), $available),
@@ -283,7 +361,7 @@ $deps['queue'] = new class ($deps) {
 
             call_user_func($this->handlers[$row['job_name']], (array) json_decode($row['payload'], true), $job);
         } catch (Throwable $exception) {
-            $final = $job['attempts'] >= $this->options['tries'] || $missing;
+            $final = $job['attempts'] >= $this->tries($row['job_name']) || $missing;
             $error = get_class($exception).': '.$exception->getMessage();
 
             if ($final) {
@@ -294,7 +372,7 @@ $deps['queue'] = new class ($deps) {
             } else {
                 $database->query(
                     sprintf('UPDATE %s SET available_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ? AND reservation = ?', $this->table()),
-                    [time() + $this->options['backoff'] * $job['attempts'], $error, $row['id'], $row['reservation']]
+                    [time() + $this->backoff($row['job_name'], $job['attempts']), $error, $row['id'], $row['reservation']]
                 );
             }
 
@@ -312,6 +390,61 @@ $deps['queue'] = new class ($deps) {
             sprintf('DELETE FROM %s WHERE id = ? AND reservation = ?', $this->table()),
             [$row['id'], $row['reservation']]
         );
+    }
+
+    /**
+     * Attempts before a job is failed.
+     */
+    private function tries(string $job): int
+    {
+        return (int) ($this->handlerOptions[$job]['tries'] ?? $this->options['tries']);
+    }
+
+    /**
+     * Seconds to wait after the given attempt of a job.
+     */
+    private function backoff(string $job, int $attempts): int
+    {
+        $backoff = $this->handlerOptions[$job]['backoff'] ?? $this->options['backoff'];
+
+        if (is_array($backoff)) {
+            $backoff = array_values($backoff);
+
+            return empty($backoff) ? 0 : (int) $backoff[min($attempts, count($backoff)) - 1];
+        }
+
+        return (int) $backoff * $attempts;
+    }
+
+    /**
+     * @throws InvalidArgumentException When the payload can't be encoded
+     */
+    private function encode(array $payload): string
+    {
+        $encoded = json_encode($payload);
+
+        if (false === $encoded) {
+            throw new InvalidArgumentException('The payload of the job can\'t be encoded as JSON: '.json_last_error_msg().'.');
+        }
+
+        return $encoded;
+    }
+
+    private function insert(string $id, string $job, string $payload, int $delay, string $queue): string
+    {
+        $now = time();
+
+        $this->service('database')->create($this->options['table'], [
+            'id' => $id,
+            'queue_name' => $queue,
+            'job_name' => $job,
+            'payload' => $payload,
+            'attempts' => 0,
+            'available_at' => $now + max(0, $delay),
+            'created_at' => $now,
+        ]);
+
+        return $id;
     }
 
     /**

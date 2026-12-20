@@ -117,6 +117,12 @@ $adults = $database->table('users')
 | `value($column)` / `pluck($column)` | a value of the first row, a list of values |
 | `count()` / `exists()` | number of rows, whether there are some |
 | `update($values)` / `delete()` | change or remove the rows, returning how many |
+| `join($table, $first, $operator, $second)` / `leftJoin(...)` | join a table, see [Joins and groups](#joins-and-groups) |
+| `groupBy($columns)` / `having($column, $operator, $value)` / `havingRaw($sql, $params)` | group the rows and filter the groups |
+| `sum($column)` / `avg($column)` / `min($column)` / `max($column)` | aggregates: a number (a string for dates and text), `null` when there are no rows |
+| `chunk($size, $callback)` | the rows in groups, see [Big tables](#big-tables) |
+| `softDeletes($column)` | `delete()` marks the rows instead of removing them, see [Soft deletes](#soft-deletes) |
+| `hasMany()` / `hasOne()` / `belongsTo()` | load related rows with one query each, see [Relations](#relations) |
 
 An array is `IN` (`NOT IN` with `!=`), and `null` is `IS NULL` (`IS NOT NULL` with `!=`):
 
@@ -128,6 +134,104 @@ $database->table('posts')->where('status', ['draft', 'review'])->where('deleted_
 -   `update()` and `delete()` need a condition, otherwise `LogicException`: use `whereRaw('1 = 1')` to change every row on purpose
 -   conditions are joined by `AND` only: use `whereRaw()` for `OR` and for comparing columns
 -   `LIMIT`/`OFFSET` syntax, so not SQL Server
+
+### Joins and groups
+
+Columns of joined tables are named with the table, and selected explicitly (the rows are arrays: two columns with the same name would overwrite each other).
+Only comparison operators are accepted in a join, the names are quoted like everywhere else.
+
+```php
+$rows = $database->table('users')
+    ->join('posts', 'users.id', '=', 'posts.user_id')
+    ->select(['users.name', 'posts.title'])
+    ->where('posts.views', '>', 100)
+    ->orderBy('posts.id')
+    ->get();
+
+$noPosts = $database->table('users')
+    ->leftJoin('posts', 'users.id', '=', 'posts.user_id')
+    ->where('posts.id', null)
+    ->pluck('users.name');
+
+// authors with more than 10 views in total
+$database->table('posts')
+    ->select(['user_id'])
+    ->groupBy('user_id')
+    ->havingRaw('SUM(views) > ?', [10])
+    ->pluck('user_id');
+
+$database->table('posts')->sum('views');              // 45
+$database->table('posts')->where('user_id', 1)->avg('views');
+```
+
+`having()` takes a column name; use `havingRaw()` for aggregates. `update()` and `delete()` with a join throw `LogicException`.
+
+### Big tables
+
+`chunk()` reads `$size` rows at a time, so memory stays low. Sort by a unique column, otherwise the groups aren't stable. The callback receives the rows and the number of the group; returning `false` stops (`chunk()` then returns `false`).
+
+```php
+$database->table('users')->where('newsletter', 1)->orderBy('id')->chunk(500, function ($users, $page) {
+    foreach ($users as $user) {
+        // ...
+    }
+});
+```
+
+The groups are read with `LIMIT`/`OFFSET`: rows that stop matching the conditions while you process them make the next group skip some.
+
+### Soft deletes
+
+`softDeletes($column = 'deleted_at')` is opt-in and per query: the column (a nullable `DATETIME` or `TIMESTAMP` you create yourself) holds the time of the deletion.
+
+```php
+$users = $database->table('users')->softDeletes();
+
+$users->where('id', 7)->delete();      // sets deleted_at, the row stays
+$users->get();                         // without the deleted rows
+$users->onlyTrashed()->get();          // only the deleted rows
+$users->withTrashed()->count();        // all of them
+$users->where('id', 7)->restore();     // deleted_at = NULL
+$users->where('id', 7)->forceDelete(); // removes the row for real
+```
+
+Each call starts from the same query object, so create the builder again (or use a function returning it) to reset `onlyTrashed()` and the conditions.
+Without `softDeletes()` nothing changes: `delete()` removes the rows.
+
+### Relations
+
+`hasMany()`, `hasOne()` and `belongsTo()` load the related rows of `get()` and `first()` into a field, with **one query for each relation** whatever the number of rows (no N+1):
+
+```php
+$users = $database->table('users')
+    ->hasMany('posts', 'posts', 'user_id')           // $user['posts']: list of rows
+    ->hasOne('latest', 'posts', 'user_id', 'id', function ($query) {
+        $query->orderBy('id', 'desc');                // the related query can be changed
+    })
+    ->belongsTo('team', 'teams', 'team_id')          // $user['team']: a row or null
+    ->get();
+```
+
+| Method | Related rows |
+| --- | --- |
+| `hasMany($name, $table, $foreignKey, $localKey = 'id', $callback = null)` | rows of `$table` whose `$foreignKey` equals the `$localKey` of the row, a list (empty if none) |
+| `hasOne(...)` | the same, the first row or `null` |
+| `belongsTo($name, $table, $foreignKey, $ownerKey = 'id', $callback = null)` | the row of `$table` whose `$ownerKey` equals the `$foreignKey` of the row, or `null` |
+
+-   the callback receives the query of the related rows: filter, sort, or add their own relations (`$posts->hasMany('comments', ...)`); it must keep the key column selected
+-   the key of the row must be in the selected columns; rows without it get an empty list or `null`
+-   `value()`, `pluck()`, `count()` and the other aggregates don't load relations
+-   `hasOne()` takes the first related row in the order of the query (add an `orderBy()` in the callback to choose which)
+
+## Upsert
+
+`upsert($table, $values, $uniqueBy, $update = null)` creates a row, or updates the existing one with the same values in the `$uniqueBy` columns (they need a unique index). It uses `ON CONFLICT` (SQLite, PostgreSQL) or `ON DUPLICATE KEY UPDATE` (MySQL, MariaDB).
+
+```php
+$database->upsert('counters', ['name' => 'visits', 'total' => 1], ['name']);          // updates every other column
+$database->upsert('counters', ['name' => 'visits', 'total' => 1], ['name'], ['total']); // only total
+$database->upsert('counters', ['name' => 'visits', 'total' => 1], ['name'], []);       // existing rows are left as they are
+```
 
 ## Custom queries
 

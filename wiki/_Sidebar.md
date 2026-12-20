@@ -26,6 +26,7 @@
 -   [[Event Listener]]
 -   [[Logger]]
 -   [[Identifiers]]
+-   [[Translator]]
 -   [[Autoloader]]
 
 **Internals**

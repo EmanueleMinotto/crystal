@@ -28,6 +28,7 @@ Crystal is the only one in the list that runs on PHP 7.0 and is distributed as a
 | Validation | array rules | none | none | partial | yes | Validator component |
 | Cache | APCu, array, file, database, Memcached, Redis, chains | none | none | yes | yes | Cache component |
 | Mail | `mail()` and SMTP | none | none | SMTP | yes | Mailer component |
+| Translations | files, placeholders, plurals | none | none | yes (dictionaries) | yes | Translation component |
 | Logger | PSR-3-like (syslog or custom) | PSR-3 (bring your own) | none | yes | yes (Monolog) | yes (Monolog) |
 | Error pages and 404 | yes, with 405 (opt-in) | yes | yes | yes | yes | yes |
 | Queues, scheduler | database queue and cron scheduler | no | no | no | yes | yes (Messenger, Scheduler) |
@@ -47,8 +48,8 @@ Core packages only: Composer can add most missing features to the microframework
 ## Crystal limitations
 
 -   **No PSR-7/PSR-15**: PSR middlewares and request handlers can't be used directly.
--   **No ORM**: the database helpers are CRUD over PDO.
--   **Basic queues and scheduler**: the [[Queue]] stores jobs in the database and the [[Scheduler]] runs from cron, with no long-running workers, priorities, batches or dashboards.
+-   **No ORM**: the database helpers are CRUD and a query builder over PDO (joins, groups, soft deletes, relations loaded without N+1), with no models, events or migrations from classes.
+-   **Basic queues and scheduler**: the [[Queue]] stores jobs in the database and the [[Scheduler]] runs from cron, with no long-running workers, batches of dependent jobs or dashboards (priorities, unique jobs and per-job retries are supported).
 -   **Regular expression routing**: routes match one by one and callbacks run in shutdown functions, which allows multiple matching routes (see [[Routing]]).
 -   **Buffered output**: streaming large responses isn't supported (see [[Request Response]]).
 -   **Small ecosystem**: no plugins, few examples outside this wiki.

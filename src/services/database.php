@@ -182,6 +182,61 @@ $deps['database'] = new class () {
     }
 
     /**
+     * Create a row, or update the existing one with the same values in the `$uniqueBy` columns (they need
+     * a unique index): `upsert('counters', ['name' => 'visits', 'total' => 1], ['name'], ['total'])`.
+     *
+     * @param string[]      $uniqueBy Columns of the unique index
+     * @param string[]|null $update   Columns changed when the row exists, all but the unique ones when null,
+     *                                none when empty (the existing row is left as it is)
+     *
+     * @throws LogicException For databases other than MySQL, MariaDB, PostgreSQL and SQLite
+     */
+    public function upsert(string $table, array $values, array $uniqueBy, $update = null)
+    {
+        if (empty($values) || empty($uniqueBy)) {
+            throw new InvalidArgumentException('Values and unique columns are required.');
+        }
+
+        $update = is_null($update) ? array_values(array_diff(array_keys($values), $uniqueBy)) : $update;
+        $quote = [$this, 'quoteIdentifier'];
+        $sql = sprintf(
+            'INSERT INTO %s (%s) VALUES (%s)',
+            $this->quoteIdentifier($table),
+            implode(', ', array_map($quote, array_keys($values))),
+            implode(', ', array_fill(0, count($values), '?'))
+        );
+
+        switch ($this->driver()) {
+            case 'mysql':
+                // without columns to change the first unique one is set to itself: nothing changes
+                $set = $update
+                    ? array_map(function ($column) {
+                        return $this->quoteIdentifier($column).' = VALUES('.$this->quoteIdentifier($column).')';
+                    }, $update)
+                    : [$this->quoteIdentifier($uniqueBy[0]).' = '.$this->quoteIdentifier($uniqueBy[0])];
+                $sql .= ' ON DUPLICATE KEY UPDATE '.implode(', ', $set);
+
+                break;
+
+            case 'sqlite':
+            case 'pgsql':
+                $sql .= ' ON CONFLICT ('.implode(', ', array_map($quote, $uniqueBy)).') ';
+                $sql .= $update
+                    ? 'DO UPDATE SET '.implode(', ', array_map(function ($column) {
+                        return $this->quoteIdentifier($column).' = excluded.'.$this->quoteIdentifier($column);
+                    }, $update))
+                    : 'DO NOTHING';
+
+                break;
+
+            default:
+                throw new LogicException('upsert() supports MySQL, MariaDB, PostgreSQL and SQLite.');
+        }
+
+        $this->query($sql, array_values($values));
+    }
+
+    /**
      * Retrieve a single record.
      */
     public function read(string $table, $where, $key = 'id')
@@ -267,6 +322,16 @@ $deps['database'] = new class () {
      * - `select($columns)`, `orderBy($column, $direction)`, `limit($limit)`, `offset($offset)` (needs a limit)
      * - `get()` (rows), `first()` (a row or null), `value($column)`, `pluck($column)`, `count()`, `exists()`
      * - `update($values)` and `delete()` return the number of rows, they need a condition
+     * - `join($table, $first, $operator, $second)`, `leftJoin(...)`: join another table, name the columns
+     *   with the table (`posts.user_id`) and select them, `select(['users.name', 'posts.title'])`;
+     *   updating and deleting with a join isn't supported
+     * - `groupBy($columns)`, `having($column, $operator, $value)`, `havingRaw($sql, $params)`
+     * - `sum($column)`, `avg($column)`, `min($column)`, `max($column)`: a number, null when there are no rows
+     * - `chunk($size, $callback)`: the rows in groups, the callback can return false to stop
+     * - `softDeletes($column)`: `delete()` sets the column to the current time instead of deleting the rows
+     *   and the trashed rows are left out, see `withTrashed()`, `onlyTrashed()`, `restore()` and `forceDelete()`
+     * - `hasMany($name, $table, $foreignKey)`, `hasOne(...)`, `belongsTo(...)`: load the related rows of `get()` and
+     *   `first()` with a single query for all of them, instead of one for each row
      *
      * @return object
      */
@@ -287,6 +352,14 @@ $deps['database'] = new class () {
             private $conditions = [];
             private $params = [];
             private $orders = [];
+            private $joins = [];
+            private $groups = [];
+            private $having = [];
+            private $havingParams = [];
+            private $relations = [];
+            private $softDeletes;
+            private $softDeletesColumn;
+            private $trashed = 'without';
             private $limit;
             private $offset;
 
@@ -364,6 +437,67 @@ $deps['database'] = new class () {
                 return $this;
             }
 
+            /**
+             * Join another table: `join('posts', 'users.id', '=', 'posts.user_id')`.
+             */
+            public function join(string $table, string $first, string $operator, string $second)
+            {
+                return $this->addJoin('INNER', $table, $first, $operator, $second);
+            }
+
+            public function leftJoin(string $table, string $first, string $operator, string $second)
+            {
+                return $this->addJoin('LEFT', $table, $first, $operator, $second);
+            }
+
+            /**
+             * @param string|string[] $columns
+             */
+            public function groupBy($columns)
+            {
+                foreach ((array) $columns as $column) {
+                    $this->groups[] = $this->quote($column);
+                }
+
+                return $this;
+            }
+
+            /**
+             * A condition on a column or an aggregate (`COUNT(*)` isn't a name: use `havingRaw()`).
+             *
+             * @param mixed $operator Operator, or the value when there are two arguments
+             * @param mixed $value
+             */
+            public function having(string $column, $operator = null, $value = null)
+            {
+                if (2 === func_num_args()) {
+                    $value = $operator;
+                    $operator = '=';
+                }
+
+                $operator = strtoupper(trim((string) $operator));
+
+                if (!in_array($operator, self::$operators, true) || !is_scalar($value)) {
+                    throw new InvalidArgumentException('Invalid operator or value for the "'.$column.'" condition.');
+                }
+
+                $this->having[] = $this->quote($column).' '.$operator.' ?';
+                $this->havingParams[] = $value;
+
+                return $this;
+            }
+
+            /**
+             * @param array $params Values of the `?` placeholders
+             */
+            public function havingRaw(string $sql, array $params = [])
+            {
+                $this->having[] = '('.$sql.')';
+                $this->havingParams = array_merge($this->havingParams, array_values($params));
+
+                return $this;
+            }
+
             public function orderBy(string $column, string $direction = 'asc')
             {
                 $direction = strtoupper($direction);
@@ -396,7 +530,7 @@ $deps['database'] = new class () {
              */
             public function get(): array
             {
-                return $this->fetch(implode(', ', $this->columns));
+                return $this->load($this->rows());
             }
 
             /**
@@ -406,9 +540,7 @@ $deps['database'] = new class () {
              */
             public function first()
             {
-                $limit = $this->limit;
-                $rows = $this->limit(1)->get();
-                $this->limit = $limit;
+                $rows = $this->load($this->firstRows());
 
                 return $rows[0] ?? null;
             }
@@ -420,9 +552,9 @@ $deps['database'] = new class () {
              */
             public function value(string $column)
             {
-                $row = $this->select($column)->first();
+                $rows = $this->select($column)->firstRows();
 
-                return is_null($row) ? null : array_first($row);
+                return empty($rows) ? null : array_first($rows[0]);
             }
 
             /**
@@ -431,14 +563,178 @@ $deps['database'] = new class () {
             public function pluck(string $column): array
             {
                 // the rows are named after the column, without the table
-                return array_column($this->select($column)->get(), substr(strrchr('.'.$column, '.'), 1));
+                return array_column($this->select($column)->rows(), substr(strrchr('.'.$column, '.'), 1));
             }
 
             public function count(): int
             {
-                $rows = $this->fetch('COUNT(*) AS aggregate', false);
+                return (int) $this->aggregate('COUNT(*)');
+            }
 
-                return (int) $rows[0]['aggregate'];
+            /**
+             * @return int|float|null
+             */
+            public function sum(string $column)
+            {
+                return $this->aggregate('SUM('.$this->quote($column).')');
+            }
+
+            /**
+             * @return int|float|null
+             */
+            public function avg(string $column)
+            {
+                return $this->aggregate('AVG('.$this->quote($column).')');
+            }
+
+            /**
+             * @return int|float|string|null
+             */
+            public function min(string $column)
+            {
+                return $this->aggregate('MIN('.$this->quote($column).')');
+            }
+
+            /**
+             * @return int|float|string|null
+             */
+            public function max(string $column)
+            {
+                return $this->aggregate('MAX('.$this->quote($column).')');
+            }
+
+            /**
+             * Process the rows in groups of `$size`, ordered like the query (add an `orderBy()` on a
+             * unique column to get a stable order). The callback receives the rows and the number of the group,
+             * returning false it stops. Changing the rows that the conditions select may skip some of them.
+             *
+             * @return bool False when the callback stopped it
+             */
+            public function chunk(int $size, callable $callback): bool
+            {
+                if ($size < 1) {
+                    throw new InvalidArgumentException('The size of the groups must be at least 1.');
+                }
+
+                for ($page = 1; ; ++$page) {
+                    $copy = clone $this;
+                    $copy->limit = $size;
+                    $copy->offset = ($page - 1) * $size;
+                    $rows = $copy->get();
+
+                    if (empty($rows)) {
+                        return true;
+                    }
+
+                    if (false === call_user_func($callback, $rows, $page)) {
+                        return false;
+                    }
+
+                    if (count($rows) < $size) {
+                        return true;
+                    }
+                }
+            }
+
+            /**
+             * Delete the rows with `delete()` as a mark: they're left out of the queries
+             * (and `delete()` can't be undone only if `forceDelete()` is used).
+             *
+             * @param string $column Column with the time of the deletion, null when not deleted
+             */
+            public function softDeletes(string $column = 'deleted_at')
+            {
+                $this->softDeletes = $this->quote($column);
+                // qualified with the table: joined tables can have the same column
+                $this->softDeletesColumn = $this->quote(false === strpos($column, '.') ? $this->table.'.'.$column : $column);
+                $this->trashed = 'without';
+
+                return $this;
+            }
+
+            public function withTrashed()
+            {
+                $this->trashed = 'with';
+
+                return $this;
+            }
+
+            public function onlyTrashed()
+            {
+                $this->trashed = 'only';
+
+                return $this;
+            }
+
+            /**
+             * Delete the rows for good, trashed or not.
+             */
+            public function forceDelete(): int
+            {
+                $this->requireConditions();
+                $this->noJoins();
+
+                $copy = clone $this;
+                $copy->trashed = 'with';
+
+                return call_user_func(
+                    $this->run,
+                    'DELETE FROM '.$this->quote($this->table).$copy->clause(),
+                    $this->params,
+                    false
+                );
+            }
+
+            /**
+             * Bring the trashed rows back.
+             */
+            public function restore(): int
+            {
+                $this->requireSoftDeletes();
+                $this->requireConditions();
+                $this->noJoins();
+
+                $copy = clone $this;
+                $copy->trashed = 'only';
+
+                return call_user_func(
+                    $this->run,
+                    'UPDATE '.$this->quote($this->table).' SET '.$this->softDeletes.' = NULL'.$copy->clause(),
+                    $this->params,
+                    false
+                );
+            }
+
+            /**
+             * Load the rows of another table with the ones of `get()` and `first()`, in the field `$name`:
+             * a list for `hasMany()` (rows of `$table` with the `$foreignKey` equal to the `$localKey` of the row),
+             * a row or null for `hasOne()` and for `belongsTo()` (the row of `$table` with the key `$ownerKey`
+             * equal to the `$foreignKey` of the row).
+             *
+             * The callback receives the query of the related rows, to filter or sort them or to load
+             * their relations: it must keep the key column in the selected ones.
+             *
+             * @param callable|null $callback
+             */
+            public function hasMany(string $name, string $table, string $foreignKey, string $localKey = 'id', $callback = null)
+            {
+                return $this->relation($name, 'many', $table, $foreignKey, $localKey, $callback);
+            }
+
+            /**
+             * @param callable|null $callback
+             */
+            public function hasOne(string $name, string $table, string $foreignKey, string $localKey = 'id', $callback = null)
+            {
+                return $this->relation($name, 'one', $table, $foreignKey, $localKey, $callback);
+            }
+
+            /**
+             * @param callable|null $callback
+             */
+            public function belongsTo(string $name, string $table, string $foreignKey, string $ownerKey = 'id', $callback = null)
+            {
+                return $this->relation($name, 'owner', $table, $ownerKey, $foreignKey, $callback);
             }
 
             public function exists(): bool
@@ -458,6 +754,7 @@ $deps['database'] = new class () {
                 }
 
                 $this->requireConditions();
+                $this->noJoins();
 
                 $set = implode(', ', array_map(function ($column) {
                     return $this->quote($column).' = ?';
@@ -479,6 +776,16 @@ $deps['database'] = new class () {
             public function delete(): int
             {
                 $this->requireConditions();
+                $this->noJoins();
+
+                if (!is_null($this->softDeletes)) {
+                    return call_user_func(
+                        $this->run,
+                        'UPDATE '.$this->quote($this->table).' SET '.$this->softDeletes.' = ?'.$this->clause(),
+                        array_merge([date('Y-m-d H:i:s')], $this->params),
+                        false
+                    );
+                }
 
                 return call_user_func(
                     $this->run,
@@ -488,13 +795,51 @@ $deps['database'] = new class () {
                 );
             }
 
+            private function rows(): array
+            {
+                return $this->fetch(implode(', ', $this->columns));
+            }
+
+            /**
+             * The first row, in a list, without loading the relations.
+             */
+            private function firstRows(): array
+            {
+                $limit = $this->limit;
+                $rows = $this->limit(1)->rows();
+                $this->limit = $limit;
+
+                return $rows;
+            }
+
+            private function aggregate(string $expression)
+            {
+                $rows = $this->fetch($expression.' AS aggregate', false);
+
+                if (empty($rows) || is_null($rows[0]['aggregate'])) {
+                    return 'COUNT(*)' === $expression ? 0 : null;
+                }
+
+                $value = $rows[0]['aggregate'];
+
+                return is_numeric($value) ? $value + 0 : $value;
+            }
+
             private function fetch(string $columns, bool $ordered = true): array
             {
                 if (!is_null($this->offset) && is_null($this->limit)) {
                     throw new LogicException('An offset needs a limit.');
                 }
 
-                $sql = 'SELECT '.$columns.' FROM '.$this->quote($this->table).$this->clause();
+                $sql = 'SELECT '.$columns.' FROM '.$this->quote($this->table).implode('', $this->joins).$this->clause();
+
+                if ($this->groups) {
+                    $sql .= ' GROUP BY '.implode(', ', $this->groups);
+                }
+
+                if ($this->having) {
+                    $sql .= ' HAVING '.implode(' AND ', $this->having);
+                }
 
                 if ($ordered && $this->orders) {
                     $sql .= ' ORDER BY '.implode(', ', $this->orders);
@@ -504,12 +849,99 @@ $deps['database'] = new class () {
                     $sql .= ' LIMIT '.$this->limit.(is_null($this->offset) ? '' : ' OFFSET '.$this->offset);
                 }
 
-                return call_user_func($this->run, $sql, $this->params, true);
+                return call_user_func($this->run, $sql, array_merge($this->params, $this->havingParams), true);
+            }
+
+            private function addJoin(string $type, string $table, string $first, string $operator, string $second)
+            {
+                if (!in_array($operator, ['=', '!=', '<>', '<', '<=', '>', '>='], true)) {
+                    throw new InvalidArgumentException('Invalid operator for the join: '.$operator);
+                }
+
+                $this->joins[] = ' '.$type.' JOIN '.$this->quote($table).' ON '.$this->quote($first).' '.$operator.' '.$this->quote($second);
+
+                return $this;
+            }
+
+            private function relation(string $name, string $type, string $table, string $relatedKey, string $localKey, $callback)
+            {
+                $this->quote($table);
+                $this->quote($relatedKey);
+                $this->quote($localKey);
+
+                if (!is_null($callback) && !is_callable($callback)) {
+                    throw new InvalidArgumentException('The callback of the "'.$name.'" relation isn\'t callable.');
+                }
+
+                $this->relations[$name] = [$type, $table, $relatedKey, $localKey, $callback];
+
+                return $this;
+            }
+
+            /**
+             * Add the relations to the rows: a query for each relation, whatever the number of rows.
+             */
+            private function load(array $rows): array
+            {
+                foreach ($this->relations as $name => $relation) {
+                    list($type, $table, $relatedKey, $localKey, $callback) = $relation;
+                    $local = substr(strrchr('.'.$localKey, '.'), 1);
+                    $related = substr(strrchr('.'.$relatedKey, '.'), 1);
+                    $values = [];
+
+                    foreach ($rows as $row) {
+                        if (isset($row[$local])) {
+                            $values[$row[$local]] = $row[$local];
+                        }
+                    }
+
+                    $found = [];
+
+                    if ($values) {
+                        $query = $this->database->table($table)->where($relatedKey, array_values($values));
+
+                        if ($callback) {
+                            call_user_func($callback, $query);
+                        }
+
+                        foreach ($query->get() as $item) {
+                            $found[$item[$related] ?? null][] = $item;
+                        }
+                    }
+
+                    foreach ($rows as $index => $row) {
+                        $items = isset($row[$local]) ? ($found[$row[$local]] ?? []) : [];
+                        $rows[$index][$name] = 'many' === $type ? $items : ($items[0] ?? null);
+                    }
+                }
+
+                return $rows;
             }
 
             private function clause(): string
             {
-                return $this->conditions ? ' WHERE '.implode(' AND ', $this->conditions) : '';
+                $conditions = $this->conditions;
+
+                if (!is_null($this->softDeletes) && 'with' !== $this->trashed) {
+                    $column = $this->softDeletesColumn;
+                    array_unshift($conditions, $column.('only' === $this->trashed ? ' IS NOT NULL' : ' IS NULL'));
+                }
+
+                return $conditions ? ' WHERE '.implode(' AND ', $conditions) : '';
+            }
+
+            private function requireSoftDeletes()
+            {
+                if (is_null($this->softDeletes)) {
+                    throw new LogicException('Enable the soft deletes with softDeletes() first.');
+                }
+            }
+
+            private function noJoins()
+            {
+                if ($this->joins) {
+                    throw new LogicException('Updating or deleting rows of a query with joins isn\'t supported.');
+                }
             }
 
             private function requireConditions()
