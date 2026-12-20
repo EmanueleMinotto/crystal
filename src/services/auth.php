@@ -106,6 +106,13 @@ $deps['auth'] = new class ($deps) {
     private $rememberCookie = 'crystal_remember';
 
     /**
+     * Keep the remember-me cookie when its token isn't found.
+     *
+     * @var bool
+     */
+    private $keepUnknownRemember = false;
+
+    /**
      * Maximum login attempts and the seconds before they're reset.
      *
      * @var array|null
@@ -300,6 +307,19 @@ $deps['auth'] = new class ($deps) {
     public function setRememberCookie(string $name)
     {
         $this->rememberCookie = $name;
+    }
+
+    /**
+     * Keep the remember-me cookie when its token isn't found.
+     *
+     * Tokens work once: when the browser sends two requests with the same cookie at the same time, the second one
+     * doesn't find the token the first one replaced. By default its response removes the cookie (and the user is
+     * logged out), enabled this leaves the cookie alone, the response of the first request has the new one.
+     * Cookies with a wrong validator or an expired token are removed anyway.
+     */
+    public function keepUnknownRememberCookie(bool $keep = true)
+    {
+        $this->keepUnknownRemember = $keep;
     }
 
     // === PASSWORDS ===
@@ -1017,7 +1037,9 @@ $deps['auth'] = new class ($deps) {
             : null;
 
         if (is_null($user)) {
-            $this->cookie('', time() - 3600);
+            if (!is_null($token) || !$this->keepUnknownRemember) {
+                $this->cookie('', time() - 3600);
+            }
 
             return null;
         }
