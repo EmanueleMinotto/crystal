@@ -107,11 +107,21 @@ jobs:
             - run: "composer test"
 
     # the lines of crystal.php run by the tests, sent to Codecov and checked against a minimum
-    # (without the databases and cache servers of the services job, so it's lower than the real one:
+    # (without the databases of the services job, so it's lower than the real one:
     # 91.7% when the minimum was set)
     coverage:
         runs-on: ubuntu-latest
         name: Code coverage
+        # the Redis and Memcached drivers are measured too
+        services:
+            redis:
+                image: redis:7
+                ports:
+                    - 6379:6379
+            memcached:
+                image: memcached:1.6
+                ports:
+                    - 11211:11211
         steps:
             - uses: actions/checkout@v7
 
@@ -119,13 +129,16 @@ jobs:
               with:
                   php-version: "8.4"
                   coverage: xdebug
-                  extensions: apcu
+                  extensions: apcu, redis, memcached
                   ini-values: apc.enable_cli=1
 
             - run: "composer install"
             # count the code run by the shutdown functions too, see the script
             - run: "php .github/patch-phpunit-coverage.php"
             - run: "vendor/bin/phpunit --configuration .github/phpunit-coverage.xml --coverage-clover coverage.xml --coverage-text=coverage.txt"
+              env:
+                  CRYSTAL_REDIS_HOST: 127.0.0.1
+                  CRYSTAL_MEMCACHED_HOST: 127.0.0.1
 
             - uses: codecov/codecov-action@v5
               with:
