@@ -496,6 +496,13 @@ return new class () {
             private $rememberCookie = 'crystal_remember';
 
             /**
+             * Keep the remember-me cookie when its token isn't found.
+             *
+             * @var bool
+             */
+            private $keepUnknownRemember = false;
+
+            /**
              * Maximum login attempts and the seconds before they're reset.
              *
              * @var array|null
@@ -690,6 +697,19 @@ return new class () {
             public function setRememberCookie(string $name)
             {
                 $this->rememberCookie = $name;
+            }
+
+            /**
+             * Keep the remember-me cookie when its token isn't found.
+             *
+             * Tokens work once: when the browser sends two requests with the same cookie at the same time, the second one
+             * doesn't find the token the first one replaced. By default its response removes the cookie (and the user is
+             * logged out), enabled this leaves the cookie alone, the response of the first request has the new one.
+             * Cookies with a wrong validator or an expired token are removed anyway.
+             */
+            public function keepUnknownRememberCookie(bool $keep = true)
+            {
+                $this->keepUnknownRemember = $keep;
             }
 
             // === PASSWORDS ===
@@ -1344,7 +1364,8 @@ return new class () {
              */
             private function throttleKey(string $identifier): string
             {
-                $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+                // the address of the client, like the rate limiter: behind trusted proxies it isn't the one of the proxy
+                $ip = (string) $this->service('request')->ip();
 
                 return 'crystal_auth_throttle.'.sha1(strtolower($identifier).'|'.$ip);
             }
@@ -1406,7 +1427,9 @@ return new class () {
                     : null;
 
                 if (is_null($user)) {
-                    $this->cookie('', time() - 3600);
+                    if (!is_null($token) || !$this->keepUnknownRemember) {
+                        $this->cookie('', time() - 3600);
+                    }
 
                     return null;
                 }
@@ -8007,6 +8030,16 @@ return new class () {
                 $available = 'failed_at IS NULL AND available_at <= ? AND (reserved_at IS NULL OR reserved_at <= ?)';
                 $params = [$now, $now - $this->options['retry_after']];
 
+                // a job that stopped its worker (fatal error, time limit) never reaches the catch of process(): after the last
+                // attempt it's failed here, or it would be taken again forever
+                $database->query(
+                    sprintf(
+                        'UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE queue_name = ? AND failed_at IS NULL AND attempts >= ? AND reserved_at IS NOT NULL AND reserved_at <= ?',
+                        $this->table()
+                    ),
+                    [$now, 'The worker stopped before the job finished.', $queue, $this->options['tries'], $now - $this->options['retry_after']]
+                );
+
                 $rows = $database->query(
                     sprintf('SELECT * FROM %s WHERE queue_name = ? AND %s ORDER BY available_at, id LIMIT 1', $this->table(), $available),
                     array_merge([$queue], $params)
@@ -8057,13 +8090,13 @@ return new class () {
 
                     if ($final) {
                         $database->query(
-                            sprintf('UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ?', $this->table()),
-                            [time(), $error, $row['id']]
+                            sprintf('UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ? AND reservation = ?', $this->table()),
+                            [time(), $error, $row['id'], $row['reservation']]
                         );
                     } else {
                         $database->query(
-                            sprintf('UPDATE %s SET available_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ?', $this->table()),
-                            [time() + $this->options['backoff'] * $job['attempts'], $error, $row['id']]
+                            sprintf('UPDATE %s SET available_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ? AND reservation = ?', $this->table()),
+                            [time() + $this->options['backoff'] * $job['attempts'], $error, $row['id'], $row['reservation']]
                         );
                     }
 
@@ -8076,7 +8109,11 @@ return new class () {
                     return;
                 }
 
-                $database->delete($this->options['table'], $row['id']);
+                // only the worker holding the reservation deletes the job: after `retry_after` another one may have taken it
+                $database->query(
+                    sprintf('DELETE FROM %s WHERE id = ? AND reservation = ?', $this->table()),
+                    [$row['id'], $row['reservation']]
+                );
             }
 
             /**
@@ -10122,10 +10159,13 @@ return new class () {
              * @param string   $name       Unique name of the task
              * @param string   $expression Cron expression or alias
              * @param callable $callback   Function invoked when the task is due
+             * @param int      $lock       Seconds a running task keeps its lock in the cache: a run of the same task starting
+             *                             before it ends is skipped (0, the default, doesn't lock). The cache driver must be
+             *                             shared by the processes and the lock must outlast the task, or it's released too early.
              *
              * @throws InvalidArgumentException When the name is already registered or the expression isn't valid
              */
-            public function add(string $name, string $expression, callable $callback)
+            public function add(string $name, string $expression, callable $callback, int $lock = 0)
             {
                 if (isset($this->tasks[$name])) {
                     throw new InvalidArgumentException(sprintf('Task "%s" already registered.', $name));
@@ -10136,7 +10176,7 @@ return new class () {
                 // the expression is checked now, not when the task is due
                 $this->matches($expression, 0);
 
-                $this->tasks[$name] = ['callback' => $callback, 'expression' => $expression];
+                $this->tasks[$name] = ['callback' => $callback, 'expression' => $expression, 'lock' => max(0, $lock)];
             }
 
             /**
@@ -10168,6 +10208,19 @@ return new class () {
                 $results = [];
 
                 foreach ($this->due($time) as $name) {
+                    $lock = $this->tasks[$name]['lock'];
+                    $cache = $lock > 0 ? $this->cache() : null;
+                    $key = 'crystal_scheduler.'.sha1($name);
+
+                    // still running: not in the results
+                    if (!is_null($cache) && $cache->has($key)) {
+                        continue;
+                    }
+
+                    if (!is_null($cache)) {
+                        $cache->set($key, true, $lock);
+                    }
+
                     try {
                         call_user_func($this->tasks[$name]['callback']);
 
@@ -10179,10 +10232,26 @@ return new class () {
                         if (is_object($errors) && method_exists($errors, 'report')) {
                             $errors->report($exception);
                         }
+                    } finally {
+                        if (!is_null($cache)) {
+                            $cache->delete($key);
+                        }
                     }
                 }
 
                 return $results;
+            }
+
+            /**
+             * The cache service, it can be replaced at runtime.
+             *
+             * @return object
+             */
+            private function cache()
+            {
+                $cache = $this->deps['cache'];
+
+                return is_callable($cache) ? call_user_func($cache) : $cache;
             }
 
             /**
