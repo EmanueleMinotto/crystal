@@ -82,6 +82,7 @@ if (!is_null($error)) {
 
 -   the stored name is random and its extension comes from the detected type (or the client name for unknown types), so clients can't choose where or how a file is stored
 -   executable extensions (`php`, `phtml`, `phar`, `cgi`, `sh`, `exe`, `htaccess` and others) are always refused in any part of the name: `shell.php.jpg` too
+-   without `types` or `extensions` only executable extensions are refused: an `.html` or `.svg` file with JavaScript is stored with the extension the client chose (the detected type has none for it), and a web server inside the document root would send it from your domain. Set `types` or `extensions` to what you accept
 -   store private files **outside the document root**, or where the server runs no scripts, and send them with a route (see [[Request Response]])
 -   never trust `original` in paths or HTML: escape it
 -   files move with `move_uploaded_file()`, so a client path can't point to another file (only the command line, as in tests, moves a plain file)

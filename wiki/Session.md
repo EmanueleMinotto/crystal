@@ -50,7 +50,7 @@ Flash values are removed when a request after the next one uses the session.
 
 ### The values of a form
 
-When a form is invalid, `flashInput()` keeps its values for the next request, to show the form again with them (fields containing `password` aren't stored):
+When a form is invalid, `flashInput()` keeps its values for the next request, to show the form again with them (fields containing `password` aren't stored; the second argument lists others to leave out, like `flashInput($request->input(), ['card_number', 'token'])`):
 
 ```php
 $mf->post('/contact', function ($request, $response, $session, $validator) {

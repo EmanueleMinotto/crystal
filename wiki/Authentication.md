@@ -232,6 +232,8 @@ $auth->login($user, true);
 The cookie has a selector to find the token and a validator stored hashed, so a leaked table can't log anyone in.
 A token works once and is replaced after each use; expired and invalid tokens are refused, and logout removes the one of the current device.
 
+When a browser sends two requests with the same cookie at once (a page and its Ajax calls), the second one doesn't find the token the first one replaced and its response removes the cookie. `$auth->keepUnknownRememberCookie()` leaves the cookie alone in that case: the response of the first request has the new one. Cookies with a wrong validator or an expired token are removed anyway.
+
 A different storage:
 
 ```php

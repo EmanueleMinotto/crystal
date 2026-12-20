@@ -496,6 +496,13 @@ return new class () {
             private $rememberCookie = 'crystal_remember';
 
             /**
+             * Keep the remember-me cookie when its token isn't found.
+             *
+             * @var bool
+             */
+            private $keepUnknownRemember = false;
+
+            /**
              * Maximum login attempts and the seconds before they're reset.
              *
              * @var array|null
@@ -690,6 +697,19 @@ return new class () {
             public function setRememberCookie(string $name)
             {
                 $this->rememberCookie = $name;
+            }
+
+            /**
+             * Keep the remember-me cookie when its token isn't found.
+             *
+             * Tokens work once: when the browser sends two requests with the same cookie at the same time, the second one
+             * doesn't find the token the first one replaced. By default its response removes the cookie (and the user is
+             * logged out), enabled this leaves the cookie alone, the response of the first request has the new one.
+             * Cookies with a wrong validator or an expired token are removed anyway.
+             */
+            public function keepUnknownRememberCookie(bool $keep = true)
+            {
+                $this->keepUnknownRemember = $keep;
             }
 
             // === PASSWORDS ===
@@ -1400,7 +1420,8 @@ return new class () {
              */
             private function throttleKey(string $identifier): string
             {
-                $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+                // the address of the client, like the rate limiter: behind trusted proxies it isn't the one of the proxy
+                $ip = (string) $this->service('request')->ip();
 
                 return 'crystal_auth_throttle.'.sha1(strtolower($identifier).'|'.$ip);
             }
@@ -1462,7 +1483,9 @@ return new class () {
                     : null;
 
                 if (is_null($user)) {
-                    $this->cookie('', time() - 3600);
+                    if (!is_null($token) || !$this->keepUnknownRemember) {
+                        $this->cookie('', time() - 3600);
+                    }
 
                     return null;
                 }
@@ -3017,6 +3040,9 @@ return new class () {
              *   They repeat the whole request: use them with idempotent requests
              * - retry_delay: milliseconds before the first retry, doubled on each one, 200 by default
              * - curl: false to use PHP streams even when the `curl` extension is available
+             * - public_only: true to refuse hosts resolving to private or reserved addresses (loopback, `10.0.0.0/8`,
+             *   `192.168.0.0/16`, link-local like the metadata of the clouds, ...), also in redirects, when the URL comes from
+             *   a user (SSRF). Needs the `curl` extension, `false` by default
              *
              * @param string $method  HTTP method
              * @param string $url     Absolute URL, `http` or `https`
@@ -3029,8 +3055,8 @@ return new class () {
              */
             public function request(string $method, string $url, array $options = [])
             {
-                $options += ['timeout' => 10, 'redirects' => 5, 'retries' => 0, 'retry_delay' => 200, 'curl' => true];
-                $unknown = array_diff(array_keys($options), ['query', 'headers', 'json', 'form', 'body', 'bearer', 'timeout', 'redirects', 'retries', 'retry_delay', 'curl']);
+                $options += ['timeout' => 10, 'redirects' => 5, 'retries' => 0, 'retry_delay' => 200, 'curl' => true, 'public_only' => false];
+                $unknown = array_diff(array_keys($options), ['query', 'headers', 'json', 'form', 'body', 'bearer', 'timeout', 'redirects', 'retries', 'retry_delay', 'curl', 'public_only']);
 
                 if ($unknown) {
                     throw new InvalidArgumentException('Unknown option: '.implode(', ', $unknown));
@@ -3081,7 +3107,9 @@ return new class () {
 
                 for ($attempt = 1; ; $attempt++) {
                     try {
-                        $response = $this->send($method, $url, $lines, $body, max(1, (int) $options['timeout']), max(0, (int) $options['redirects']), (bool) $options['curl']);
+                        $response = $options['public_only']
+                            ? $this->sendToPublicHosts($method, $url, $lines, $body, max(1, (int) $options['timeout']), max(0, (int) $options['redirects']))
+                            : $this->send($method, $url, $lines, $body, max(1, (int) $options['timeout']), max(0, (int) $options['redirects']), (bool) $options['curl']);
                     } catch (RuntimeException $e) {
                         if ($attempt >= $attempts) {
                             throw $e;
@@ -3127,9 +3155,10 @@ return new class () {
             /**
              * Perform a single attempt with the available transport.
              *
-             * @param string[] $lines Header lines
+             * @param string[] $lines   Header lines
+             * @param string[] $resolve Entries `host:port:address` of curl: the connection goes to that address
              */
-            private function send(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, bool $useCurl)
+            private function send(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, bool $useCurl, array $resolve = [])
             {
                 $raw = [];
 
@@ -3156,6 +3185,10 @@ return new class () {
 
                     if ('' !== $body) {
                         curl_setopt($curl, CURLOPT_POSTFIELDS, $body);
+                    }
+
+                    if ($resolve) {
+                        curl_setopt($curl, CURLOPT_RESOLVE, $resolve);
                     }
 
                     $content = curl_exec($curl);
@@ -3195,6 +3228,126 @@ return new class () {
                 fclose($stream);
 
                 return $this->response(0, $received, (string) $content);
+            }
+
+            /**
+             * Perform a request following the redirects one by one: every host must resolve to public addresses only.
+             *
+             * The connection goes to the address that was checked (`CURLOPT_RESOLVE`), so the name can't resolve to another one
+             * when curl connects. The `Authorization` header isn't sent to another host.
+             *
+             * @param string[]      $lines Header lines
+             * @param callable|null $send  Replaces `send()`, to test the redirects without a network
+             */
+            private function sendToPublicHosts(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, $send = null)
+            {
+                if (!function_exists('curl_init')) {
+                    throw new RuntimeException('The public_only option needs the curl extension.');
+                }
+
+                for ($hop = 0; ; $hop++) {
+                    $parts = parse_url($url);
+                    $host = trim((string) ($parts['host'] ?? ''), '[]');
+                    $port = $parts['port'] ?? ('https' === strtolower($parts['scheme']) ? 443 : 80);
+
+                    $response = call_user_func($send ?? [$this, 'send'], $method, $url, $lines, $body, $timeout, 0, true, [$host.':'.$port.':'.$this->publicAddress($host)]);
+                    $step = $this->followRedirect($response, $url, $method, $body, $lines, $hop >= $redirects);
+
+                    if (is_null($step)) {
+                        return $response;
+                    }
+
+                    list($url, $method, $body, $lines) = $step;
+                }
+            }
+
+            /**
+             * Request that follows a redirect.
+             *
+             * @param object   $response Response with `status()` and `header()`
+             * @param string[] $lines    Header lines
+             * @param bool     $last     Whether the redirects allowed are over
+             *
+             * @throws RuntimeException When the redirect doesn't go to an http or https URL
+             *
+             * @return array|null URL, method, body and header lines of the next request, null when the response isn't followed
+             */
+            private function followRedirect($response, string $url, string $method, string $body, array $lines, bool $last)
+            {
+                $location = $response->header('Location');
+
+                if ($last || $response->status() < 301 || $response->status() > 308 || 304 === $response->status() || is_null($location)) {
+                    return null;
+                }
+
+                $next = $this->location($url, $location);
+
+                if (!preg_match('~^https?://[^\s]+$~i', $next)) {
+                    throw new RuntimeException('Request failed: redirect to an URL that isn\'t http or https.');
+                }
+
+                // the credentials stay with the host that was asked for
+                if (strtolower((string) parse_url($next, PHP_URL_HOST)) !== strtolower((string) parse_url($url, PHP_URL_HOST))) {
+                    $lines = array_values(array_filter($lines, function ($line) {
+                        return 0 !== stripos($line, 'Authorization:');
+                    }));
+                }
+
+                // like browsers and curl do, except for 307 and 308
+                if (!in_array($response->status(), [307, 308], true) && !in_array($method, ['GET', 'HEAD'], true)) {
+                    $method = 'GET';
+                    $body = '';
+                }
+
+                return [$next, $method, $body, $lines];
+            }
+
+            /**
+             * The address a host resolves to, when all of them are public.
+             *
+             * @throws RuntimeException When the host doesn't resolve or one of its addresses is private or reserved
+             */
+            private function publicAddress(string $host): string
+            {
+                // curl is pinned to one of these (IPv4) addresses, so the AAAA records of the name are never used
+                $addresses = false !== filter_var($host, FILTER_VALIDATE_IP) ? [$host] : (array) @gethostbynamel($host);
+
+                if (!$addresses) {
+                    throw new RuntimeException('Request failed: the host '.$host.' can\'t be resolved.');
+                }
+
+                foreach ($addresses as $address) {
+                    if (false === filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+                        throw new RuntimeException('Request failed: the host '.$host.' is a private or reserved address.');
+                    }
+                }
+
+                return $addresses[0];
+            }
+
+            /**
+             * Absolute URL of the `Location` header of a response.
+             */
+            private function location(string $base, string $location): string
+            {
+                if (preg_match('~^[a-z][a-z0-9+.-]*:~i', $location)) {
+                    return $location;
+                }
+
+                $parts = parse_url($base);
+                $origin = $parts['scheme'].'://'.$parts['host'].(isset($parts['port']) ? ':'.$parts['port'] : '');
+
+                if (0 === strpos($location, '//')) {
+                    return $parts['scheme'].':'.$location;
+                }
+
+                if (0 === strpos($location, '/')) {
+                    return $origin.$location;
+                }
+
+                $directory = substr($parts['path'] ?? '/', 0, (int) strrpos($parts['path'] ?? '/', '/') + 1);
+
+                return $origin.$directory.$location;
             }
 
             /**
@@ -8125,6 +8278,16 @@ return new class () {
                 $available = 'failed_at IS NULL AND available_at <= ? AND (reserved_at IS NULL OR reserved_at <= ?)';
                 $params = [$now, $now - $this->options['retry_after']];
 
+                // a job that stopped its worker (fatal error, time limit) never reaches the catch of process(): after the last
+                // attempt it's failed here, or it would be taken again forever
+                $database->query(
+                    sprintf(
+                        'UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE queue_name = ? AND failed_at IS NULL AND attempts >= ? AND reserved_at IS NOT NULL AND reserved_at <= ?',
+                        $this->table()
+                    ),
+                    [$now, 'The worker stopped before the job finished.', $queue, $this->options['tries'], $now - $this->options['retry_after']]
+                );
+
                 $rows = $database->query(
                     sprintf('SELECT * FROM %s WHERE queue_name = ? AND %s ORDER BY available_at, id LIMIT 1', $this->table(), $available),
                     array_merge([$queue], $params)
@@ -8175,13 +8338,13 @@ return new class () {
 
                     if ($final) {
                         $database->query(
-                            sprintf('UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ?', $this->table()),
-                            [time(), $error, $row['id']]
+                            sprintf('UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ? AND reservation = ?', $this->table()),
+                            [time(), $error, $row['id'], $row['reservation']]
                         );
                     } else {
                         $database->query(
-                            sprintf('UPDATE %s SET available_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ?', $this->table()),
-                            [time() + $this->options['backoff'] * $job['attempts'], $error, $row['id']]
+                            sprintf('UPDATE %s SET available_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ? AND reservation = ?', $this->table()),
+                            [time() + $this->options['backoff'] * $job['attempts'], $error, $row['id'], $row['reservation']]
                         );
                     }
 
@@ -8194,7 +8357,11 @@ return new class () {
                     return;
                 }
 
-                $database->delete($this->options['table'], $row['id']);
+                // only the worker holding the reservation deletes the job: after `retry_after` another one may have taken it
+                $database->query(
+                    sprintf('DELETE FROM %s WHERE id = ? AND reservation = ?', $this->table()),
+                    [$row['id'], $row['reservation']]
+                );
             }
 
             /**
@@ -10240,10 +10407,13 @@ return new class () {
              * @param string   $name       Unique name of the task
              * @param string   $expression Cron expression or alias
              * @param callable $callback   Function invoked when the task is due
+             * @param int      $lock       Seconds a running task keeps its lock in the cache: a run of the same task starting
+             *                             before it ends is skipped (0, the default, doesn't lock). The cache driver must be
+             *                             shared by the processes and the lock must outlast the task, or it's released too early.
              *
              * @throws InvalidArgumentException When the name is already registered or the expression isn't valid
              */
-            public function add(string $name, string $expression, callable $callback)
+            public function add(string $name, string $expression, callable $callback, int $lock = 0)
             {
                 if (isset($this->tasks[$name])) {
                     throw new InvalidArgumentException(sprintf('Task "%s" already registered.', $name));
@@ -10254,7 +10424,7 @@ return new class () {
                 // the expression is checked now, not when the task is due
                 $this->matches($expression, 0);
 
-                $this->tasks[$name] = ['callback' => $callback, 'expression' => $expression];
+                $this->tasks[$name] = ['callback' => $callback, 'expression' => $expression, 'lock' => max(0, $lock)];
             }
 
             /**
@@ -10286,6 +10456,19 @@ return new class () {
                 $results = [];
 
                 foreach ($this->due($time) as $name) {
+                    $lock = $this->tasks[$name]['lock'];
+                    $cache = $lock > 0 ? $this->cache() : null;
+                    $key = 'crystal_scheduler.'.sha1($name);
+
+                    // still running: not in the results
+                    if (!is_null($cache) && $cache->has($key)) {
+                        continue;
+                    }
+
+                    if (!is_null($cache)) {
+                        $cache->set($key, true, $lock);
+                    }
+
                     try {
                         call_user_func($this->tasks[$name]['callback']);
 
@@ -10297,10 +10480,26 @@ return new class () {
                         if (is_object($errors) && method_exists($errors, 'report')) {
                             $errors->report($exception);
                         }
+                    } finally {
+                        if (!is_null($cache)) {
+                            $cache->delete($key);
+                        }
                     }
                 }
 
                 return $results;
+            }
+
+            /**
+             * The cache service, it can be replaced at runtime.
+             *
+             * @return object
+             */
+            private function cache()
+            {
+                $cache = $this->deps['cache'];
+
+                return is_callable($cache) ? call_user_func($cache) : $cache;
             }
 
             /**
@@ -10561,11 +10760,14 @@ return new class () {
             /**
              * Store the values of a form for the next request, so the form can be
              * shown again with them. Fields containing "password" aren't stored.
+             *
+             * @param array    $input  Values of the form, by field name
+             * @param string[] $except Other fields not to store, like `card_number` or `token`
              */
-            public function flashInput(array $input)
+            public function flashInput(array $input, array $except = [])
             {
-                $this->flash('crystal:input', array_filter($input, function ($field) {
-                    return false === stripos((string) $field, 'password');
+                $this->flash('crystal:input', array_filter($input, function ($field) use ($except) {
+                    return false === stripos((string) $field, 'password') && !in_array($field, $except, true);
                 }, ARRAY_FILTER_USE_KEY));
             }
 
