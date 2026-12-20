@@ -26,7 +26,7 @@ $mf(function () use ($mf) {
     var_dump(array_keys($scheduler->run($time)));
 
     // the lock is released at the end
-    var_dump(isset($scheduler->run($time)['slow']));
+    var_dump(array_key_exists('slow', $scheduler->run($time)));
 });
 
 ?>
