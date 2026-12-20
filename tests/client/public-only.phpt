@@ -26,6 +26,14 @@ $mf(function () use ($mf) {
         }
     }
 
+    // a public address is connected to (a documentation address, nothing answers): only the failure is checked
+    try {
+        $client->get('http://192.0.2.1/', ['public_only' => true, 'timeout' => 1]);
+        echo "answered\n";
+    } catch (RuntimeException $e) {
+        echo 'failed: ', 0 === strpos($e->getMessage(), 'Request failed: ') ? 'request' : $e->getMessage(), "\n";
+    }
+
     // public addresses are accepted
     $address = new ReflectionMethod($client, 'publicAddress');
     if (PHP_VERSION_ID < 80100) {
@@ -54,6 +62,7 @@ Request failed: the host 192.168.0.1 is a private or reserved address.
 Request failed: the host 169.254.169.254 is a private or reserved address.
 Request failed: the host ::1 is a private or reserved address.
 Request failed: the host localhost is a private or reserved address.
+failed: request
 93.184.216.34
 2606:4700:4700::1111
 https://other.test/x
