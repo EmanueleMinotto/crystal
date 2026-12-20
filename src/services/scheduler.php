@@ -53,10 +53,13 @@ $deps['scheduler'] = new class ($deps) {
      * @param string   $name       Unique name of the task
      * @param string   $expression Cron expression or alias
      * @param callable $callback   Function invoked when the task is due
+     * @param int      $lock       Seconds a running task keeps its lock in the cache: a run of the same task starting
+     *                             before it ends is skipped (0, the default, doesn't lock). The cache driver must be
+     *                             shared by the processes and the lock must outlast the task, or it's released too early.
      *
      * @throws InvalidArgumentException When the name is already registered or the expression isn't valid
      */
-    public function add(string $name, string $expression, callable $callback)
+    public function add(string $name, string $expression, callable $callback, int $lock = 0)
     {
         if (isset($this->tasks[$name])) {
             throw new InvalidArgumentException(sprintf('Task "%s" already registered.', $name));
@@ -67,7 +70,7 @@ $deps['scheduler'] = new class ($deps) {
         // the expression is checked now, not when the task is due
         $this->matches($expression, 0);
 
-        $this->tasks[$name] = ['callback' => $callback, 'expression' => $expression];
+        $this->tasks[$name] = ['callback' => $callback, 'expression' => $expression, 'lock' => max(0, $lock)];
     }
 
     /**
@@ -99,6 +102,19 @@ $deps['scheduler'] = new class ($deps) {
         $results = [];
 
         foreach ($this->due($time) as $name) {
+            $lock = $this->tasks[$name]['lock'];
+            $cache = $lock > 0 ? $this->cache() : null;
+            $key = 'crystal_scheduler.'.sha1($name);
+
+            // still running: not in the results
+            if (!is_null($cache) && $cache->has($key)) {
+                continue;
+            }
+
+            if (!is_null($cache)) {
+                $cache->set($key, true, $lock);
+            }
+
             try {
                 call_user_func($this->tasks[$name]['callback']);
 
@@ -110,10 +126,26 @@ $deps['scheduler'] = new class ($deps) {
                 if (is_object($errors) && method_exists($errors, 'report')) {
                     $errors->report($exception);
                 }
+            } finally {
+                if (!is_null($cache)) {
+                    $cache->delete($key);
+                }
             }
         }
 
         return $results;
+    }
+
+    /**
+     * The cache service, it can be replaced at runtime.
+     *
+     * @return object
+     */
+    private function cache()
+    {
+        $cache = $this->deps['cache'];
+
+        return is_callable($cache) ? call_user_func($cache) : $cache;
     }
 
     /**
