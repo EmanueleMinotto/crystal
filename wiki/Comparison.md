@@ -12,7 +12,7 @@ Versions and requirements are the ones published on Packagist in October 2026.
 | PSR-7 / PSR-15 | no (own request/response) | yes | no | no | no | no (own, bridges available) | no (own, bridges available) | yes |
 | Ecosystem | small | medium | small | small | small | very large | very large | medium |
 
-Crystal is the only one in the list that runs on PHP 7.0 and is distributed as a single file (`crystal.php`, about 470 KB) with nothing else to install.
+Crystal is the only one in the list that runs on PHP 7.0 and is distributed as a single file (`crystal.php`, about 500 KB) with nothing else to install.
 
 ## Features
 

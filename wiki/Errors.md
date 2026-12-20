@@ -126,5 +126,6 @@ Warnings and notices become `ErrorException`, handled like any exception. Errors
 
 ## Details
 
+-   `isEnabled()` and `isDebug()` tell whether the handlers are installed and whether the details are shown, `hasSent()` whether an error response was already sent (the route callbacks aren't invoked after it)
 -   a route using the `router:not-found` pattern (see [[Routing]]) replaces the automatic 404
 -   the router's methods are public: `handle($exception)` returns an exception's response, `response($status, $exception)` and `notFound($methods)` render error responses, `send($response)` sends them even after the headers were sent

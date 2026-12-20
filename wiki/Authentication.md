@@ -60,6 +60,8 @@ $mf('auth')->onRehash(function ($user, $hash) {
 });
 ```
 
+`needsRehash($hash)` tells whether a stored hash was made with an old algorithm or cost, the `onRehash()` callback is called by `attempt()` when it does.
+
 ## Logging in and out
 
 ```php
@@ -85,6 +87,7 @@ $mf->post('/logout', function ($auth, $response) {
 ```
 
 Login and logout regenerate the session identifier (and the [[CSRF]] token) to prevent session fixation.
+The user identifier is stored in the session under the `crystal_auth` key: `setSessionKey('name')` changes it, for an application with other keys of its own.
 On the command line sessions aren't used: the user stays in memory for the execution.
 
 ## Protecting routes
@@ -128,7 +131,7 @@ $mf->post('/login', function ($request, $auth) {
 });
 ```
 
--   it applies to `protect()` without the second callback and to `middleware()`
+-   it applies to `protect()` without the second callback and to `middleware()`; `loginRedirect()` returns that redirect (`null` when it doesn't apply) to use it in your own code
 -   requests asking for JSON and requests with a bearer token still get a 401
 -   only `GET` requests are remembered, and `intended()` accepts only paths of your website
 
@@ -233,6 +236,8 @@ The cookie has a selector to find the token and a validator stored hashed, so a 
 A token works once and is replaced after each use; expired and invalid tokens are refused, and logout removes the one of the current device.
 
 When a browser sends two requests with the same cookie at once (a page and its Ajax calls), the second one doesn't find the token the first one replaced and its response removes the cookie. `$auth->keepUnknownRememberCookie()` leaves the cookie alone in that case: the response of the first request has the new one. Cookies with a wrong validator or an expired token are removed anyway.
+
+The cookie is called `crystal_remember`, `setRememberCookie('name')` changes it.
 
 A different storage:
 

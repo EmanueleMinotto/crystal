@@ -116,7 +116,7 @@ Details are the ones reported in October 2026 by providers or their communities:
 | --- | --- | --- | --- |
 | [Byet.host](https://byet.host/), ProFreeHost, AeonFree and other iFastNet hostings | free | same platform of InfinityFree: no SSH, FTP upload | the same browser check blocks API clients; cron and mail policies may differ |
 | [AwardSpace](https://www.awardspace.com/) | free | runs on PHP 7.0 and newer, useful if the server still offers PHP 7 | PHP 8 isn't guaranteed on the free plan; 1 GB of space and one MySQL database |
-| [Freehostia](https://www.freehostia.com/) (Chocolate plan) | free | `crystal.php` (about 470 KB) fits the 2 MB per-file limit and 250 MB of space | the MySQL database is limited to 10 MB |
+| [Freehostia](https://www.freehostia.com/) (Chocolate plan) | free | `crystal.php` (about 500 KB) fits the 2 MB per-file limit and 250 MB of space | the MySQL database is limited to 10 MB |
 | [Altervista](https://www.altervista.org/) | free (Italian) | no Composer needed, PHP version selectable in the control panel (up to 8.4 per the forum) | customized PHP core, SSH not advertised; check `phpinfo()` |
 | Entry-level shared hostings without SSH (like the basic Aruba Linux plans) | paid | no need to upload thousands of files from `vendor/` | PHP version and extensions depend on the plan |
 | NAS (like Synology Web Station) and Raspberry Pi | self-hosted | one file in the web folder, PHP from the package manager (Synology recommends 8.2 to 8.4) | enable the PHP extensions in the profile; expose it to the Internet only behind HTTPS |
