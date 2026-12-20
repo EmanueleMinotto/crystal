@@ -118,6 +118,7 @@ Unknown options throw `InvalidArgumentException`.
 
 -   one worker takes each job, so several workers can run together
 -   a job runs **at least once**: if a worker dies mid-job it runs again after `retry_after`, so make handlers safe to repeat and set `retry_after` above the slowest job
+-   a job whose worker died (fatal error, time limit) on its last attempt is marked as failed after `retry_after` seconds, with the error `The worker stopped before the job finished.`
 -   `retry_after` doesn't stop a handler: PHP's execution time limit does (`set_time_limit()`)
 -   the payload comes back as an array, so objects become arrays
 -   it works with SQLite, MySQL and PostgreSQL

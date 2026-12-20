@@ -85,5 +85,5 @@ foreach ($scheduler->run() as $name => $exception) {
 -   times use PHP's default timezone (`date_default_timezone_set()`), not the server's like cron
 -   `due($time = null)` lists the tasks due in the minute of a timestamp without running them, and `run($time = null)` runs them: pass a time to test the schedule
 -   tasks run one after the other in one process: keep them short, and use the [[Queue]] for slow work
--   cron can start a script while the previous run is still going: for tasks that can't overlap, use the [[Rate Limiting]] `attempt()` as a lock
+-   cron can start a script while the previous run is still going: for tasks that can't overlap, pass the seconds of a lock as fourth argument, `add('report', '* * * * *', $callback, 600)`. The task keeps a lock in the [[Cache]] while it runs (released when it ends, or after those seconds if the process dies) and a run starting meanwhile skips it: it isn't in the results. Use a cache driver shared by the processes, not `array`, and a lock longer than the task. The check and the lock aren't atomic, two runs in the same second can both start
 -   a skipped minute (server down) isn't run later
