@@ -107,12 +107,8 @@ $deps['scheduler'] = new class ($deps) {
             $key = 'crystal_scheduler.'.sha1($name);
 
             // still running: not in the results
-            if (!is_null($cache) && $cache->has($key)) {
+            if (!is_null($cache) && $this->busy($cache, $key, $lock)) {
                 continue;
-            }
-
-            if (!is_null($cache)) {
-                $cache->set($key, true, $lock);
             }
 
             try {
@@ -138,6 +134,27 @@ $deps['scheduler'] = new class ($deps) {
         }
 
         return $results;
+    }
+
+    /**
+     * Take the lock of a task: true when another process holds it (the task is skipped), false when it's taken.
+     *
+     * With a driver counting without losing counts the first process to increment wins, so two crons
+     * starting together can't both take it; the others check and set, with a short window between the two.
+     */
+    private function busy($cache, string $key, int $lock): bool
+    {
+        if (is_object($cache) && method_exists($cache, 'canIncrement') && $cache->canIncrement()) {
+            return 1 !== $cache->increment($key, $lock);
+        }
+
+        if ($cache->has($key)) {
+            return true;
+        }
+
+        $cache->set($key, true, $lock);
+
+        return false;
     }
 
     /**

@@ -237,6 +237,8 @@ A token works once and is replaced after each use; expired and invalid tokens ar
 
 When a browser sends two requests with the same cookie at once (a page and its Ajax calls), the second one doesn't find the token the first one replaced and its response removes the cookie. `$auth->keepUnknownRememberCookie()` leaves the cookie alone in that case: the response of the first request has the new one. Cookies with a wrong validator or an expired token are removed anyway.
 
+The tokens of the users who never came back are removed from the table when they expire (one login in twenty does it).
+
 The cookie is called `crystal_remember`, `setRememberCookie('name')` changes it.
 
 A different storage:

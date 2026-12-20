@@ -52,12 +52,21 @@ $deps['upload'] = new class ($deps) {
     private $executables = '/^(php\d*|phtml|phar|pht|phps|cgi|pl|py|rb|sh|bash|exe|bat|cmd|com|jsp|asp|aspx|htaccess)$/i';
 
     /**
+     * Extensions of the files a browser runs when it opens them, refused with `block_active`.
+     *
+     * @var string
+     */
+    private $active = '/^(html?|xhtml|shtml|svgz?|xml|xsl|js|mjs)$/i';
+
+    /**
      * Check an uploaded file.
      *
      * Options:
      * - max_size: maximum size in bytes, 2 MB by default
      * - types: allowed types detected from the content, like `image/png` or `image/*`, any by default
      * - extensions: allowed extensions of the name sent by the client, like `csv`, any by default
+     * - block_active: refuse the files a browser runs when it opens them (HTML, SVG, XML, JavaScript), by
+     *   extension and by type, `false` by default: use it when the directory is served by the website
      *
      * @param array|null $file    Item of `$_FILES`, like the one returned by `request->file()`
      * @param array      $options Options
@@ -134,13 +143,13 @@ $deps['upload'] = new class ($deps) {
      */
     private function inspect($file, array $options)
     {
-        $unknown = array_diff_key($options, ['max_size' => 1, 'types' => 1, 'extensions' => 1]);
+        $unknown = array_diff_key($options, ['max_size' => 1, 'types' => 1, 'extensions' => 1, 'block_active' => 1]);
 
         if (!empty($unknown)) {
             throw new InvalidArgumentException(sprintf('Unknown upload options: %s.', implode(', ', array_keys($unknown))));
         }
 
-        $options += ['max_size' => 2097152, 'types' => [], 'extensions' => []];
+        $options += ['max_size' => 2097152, 'types' => [], 'extensions' => [], 'block_active' => false];
 
         if (!is_array($file) || !isset($file['error'], $file['tmp_name'], $file['name']) || is_array($file['error']) || !is_string($file['tmp_name'])) {
             return [422, 'No file was uploaded.'];
@@ -177,6 +186,14 @@ $deps['upload'] = new class ($deps) {
         // every extension counts: "shell.php.jpg" is refused too
         foreach (array_slice(explode('.', basename(str_replace('\\', '/', (string) $file['name']))), 1) as $part) {
             if (preg_match($this->executables, $part)) {
+                return [415, 'This type of file is not allowed.'];
+            }
+        }
+
+        if ($options['block_active']) {
+            $type = (string) $this->type($file['tmp_name']);
+
+            if (preg_match($this->active, $extension) || preg_match('#^(text/(html|xml|javascript)|application/(xhtml\+xml|xml|javascript)|image/svg\+xml)$#', $type)) {
                 return [415, 'This type of file is not allowed.'];
             }
         }

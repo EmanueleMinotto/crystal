@@ -28,6 +28,24 @@ $deps['database'] = new class ($deps) {
     private static $driver;
 
     /**
+     * Whether `select()` accepts only column names, `ORDER BY` terms and numeric limits.
+     *
+     * @var bool
+     */
+    private static $strict = false;
+
+    /**
+     * Make `select()` refuse the fields, the order and the limit that aren't plain names and numbers,
+     * they're SQL otherwise: turn it on when they come from the request.
+     *
+     * @throws InvalidArgumentException From `select()`, for the values it refuses
+     */
+    public static function strictSelect(bool $enabled = true)
+    {
+        static::$strict = $enabled;
+    }
+
+    /**
      * Set a shared PDO connection.
      */
     public static function setPdo(PDO $pdo)
@@ -120,6 +138,10 @@ $deps['database'] = new class ($deps) {
             $fields = '*';
         }
 
+        if (static::$strict) {
+            $this->checkSelect(is_array($fields) ? implode(', ', $fields) : $fields, $order, $limit);
+        }
+
         if (is_scalar($fields) && preg_match('/[a-zA-Z0-9\_]+/', $fields)) {
             $fields = [$fields];
         }
@@ -152,6 +174,28 @@ $deps['database'] = new class ($deps) {
         }
 
         return $this->query($sql, $params);
+    }
+
+    /**
+     * Refuse what isn't a plain list of columns, `ORDER BY` terms or a numeric limit (see `strictSelect()`).
+     *
+     * @throws InvalidArgumentException
+     */
+    private function checkSelect($fields, $order, $limit)
+    {
+        $name = '[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)?';
+
+        if (!preg_match('/^\s*(?:\*|'.$name.')(?:\s*,\s*(?:\*|'.$name.'))*\s*$/D', (string) $fields)) {
+            throw new InvalidArgumentException('The fields of select() must be column names.');
+        }
+
+        if (!empty($order) && !preg_match('/^\s*'.$name.'(?:\s+(?:ASC|DESC))?(?:\s*,\s*'.$name.'(?:\s+(?:ASC|DESC))?)*\s*$/Di', (string) $order)) {
+            throw new InvalidArgumentException('The order of select() must be column names with ASC or DESC.');
+        }
+
+        if (!empty($limit) && !preg_match('/^\s*[0-9]+(?:\s*(?:,|OFFSET)\s*[0-9]+)?\s*$/Di', (string) $limit)) {
+            throw new InvalidArgumentException('The limit of select() must be a number.');
+        }
     }
 
     /**
