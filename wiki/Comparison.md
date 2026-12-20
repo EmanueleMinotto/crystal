@@ -12,7 +12,7 @@ Versions and requirements are the ones published on Packagist in October 2026.
 | PSR-7 / PSR-15 | no (own request/response) | yes | no | no | no | no (own, bridges available) | no (own, bridges available) | yes |
 | Ecosystem | small | medium | small | small | small | very large | very large | medium |
 
-Crystal is the only one in the list that runs on PHP 7.0 and is distributed as a single file (`crystal.php`, about 500 KB) with nothing else to install.
+Crystal is the only one in the list that runs on PHP 7.0 and is distributed as a single file (`crystal.php`, about 540 KB) with nothing else to install.
 
 ## Features
 
@@ -48,7 +48,7 @@ Core packages only: Composer can add most missing features to the microframework
 ## Crystal limitations
 
 -   **No PSR-7/PSR-15**: PSR middlewares and request handlers can't be used directly.
--   **No ORM**: the database helpers are CRUD and a query builder over PDO (joins, groups, soft deletes, relations loaded without N+1), with no models, events or migrations from classes.
+-   **No ORM**: the database helpers are CRUD and a query builder over PDO (joins, groups, soft deletes, relations loaded without N+1), with no model classes.
 -   **Basic queues and scheduler**: the [[Queue]] stores jobs in the database and the [[Scheduler]] runs from cron, with no long-running workers, batches of dependent jobs or dashboards (priorities, unique jobs and per-job retries are supported).
 -   **Regular expression routing**: routes match one by one and callbacks run in shutdown functions, which allows multiple matching routes (see [[Routing]]).
 -   **Buffered output**: streaming large responses isn't supported (see [[Request Response]]).

@@ -185,17 +185,19 @@ The groups are read with `LIMIT`/`OFFSET`: rows that stop matching the condition
 `softDeletes($column = 'deleted_at')` is opt-in and per query: the column (a nullable `DATETIME` or `TIMESTAMP` you create yourself) holds the time of the deletion.
 
 ```php
-$users = $database->table('users')->softDeletes();
+$users = function () use ($database) {
+    return $database->table('users')->softDeletes();
+};
 
-$users->where('id', 7)->delete();      // sets deleted_at, the row stays
-$users->get();                         // without the deleted rows
-$users->onlyTrashed()->get();          // only the deleted rows
-$users->withTrashed()->count();        // all of them
-$users->where('id', 7)->restore();     // deleted_at = NULL
-$users->where('id', 7)->forceDelete(); // removes the row for real
+$users()->where('id', 7)->delete();      // sets deleted_at, the row stays
+$users()->get();                         // without the deleted rows
+$users()->onlyTrashed()->get();          // only the deleted rows
+$users()->withTrashed()->count();        // all of them
+$users()->where('id', 7)->restore();     // deleted_at = NULL
+$users()->where('id', 7)->forceDelete(); // removes the row for real
 ```
 
-Each call starts from the same query object, so create the builder again (or use a function returning it) to reset `onlyTrashed()` and the conditions.
+A query builder is changed by each call (`where()`, `onlyTrashed()`...), so a function returning a new one for each query avoids carrying conditions over to the next.
 Without `softDeletes()` nothing changes: `delete()` removes the rows.
 
 ### Relations

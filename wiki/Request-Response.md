@@ -101,6 +101,7 @@ $mf->get('/posts/{id:[0-9]+}', function (int $id, $request, $response, $database
 
 -   `accepts()` understands q-values, `text/*` and `*/*`; it returns `null` when nothing is acceptable (answer `406`)
 -   the types can be `json`, `html`, `xml`, `text` and `csv` instead of media types
+-   the chosen language can be given to the [[Translator]] with `setLocale()`
 -   `language()` matches `it` with `it-IT` and the other way round, `q=0` excludes a language, and the second argument is the fallback (the first language by default)
 -   `$response->vary('Accept', 'Accept-Language')` tells the caches that the response depends on those headers
 
