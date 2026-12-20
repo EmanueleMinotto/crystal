@@ -123,6 +123,8 @@ $cache::setDriver('filename', '/path/to/cache/dir', ['allowed_classes' => [App\M
 
 Other classes are read as `__PHP_Incomplete_Class`.
 
+The memcached driver isn't covered: the `memcached` extension unserializes the values itself, so `allowed_classes` has no effect there. Keep the server reachable only by your application (localhost or a private network, SASL authentication) and cache scalars and arrays.
+
 ### Database
 
 A PDO connection (MySQL, MariaDB, PostgreSQL or SQLite); the `crystal_cache` table is created if missing.
