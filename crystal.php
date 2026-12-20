@@ -496,6 +496,13 @@ return new class () {
             private $rememberCookie = 'crystal_remember';
 
             /**
+             * Keep the remember-me cookie when its token isn't found.
+             *
+             * @var bool
+             */
+            private $keepUnknownRemember = false;
+
+            /**
              * Maximum login attempts and the seconds before they're reset.
              *
              * @var array|null
@@ -690,6 +697,19 @@ return new class () {
             public function setRememberCookie(string $name)
             {
                 $this->rememberCookie = $name;
+            }
+
+            /**
+             * Keep the remember-me cookie when its token isn't found.
+             *
+             * Tokens work once: when the browser sends two requests with the same cookie at the same time, the second one
+             * doesn't find the token the first one replaced. By default its response removes the cookie (and the user is
+             * logged out), enabled this leaves the cookie alone, the response of the first request has the new one.
+             * Cookies with a wrong validator or an expired token are removed anyway.
+             */
+            public function keepUnknownRememberCookie(bool $keep = true)
+            {
+                $this->keepUnknownRemember = $keep;
             }
 
             // === PASSWORDS ===
@@ -980,7 +1000,9 @@ return new class () {
                 }
 
                 if (!is_null($this->throttle)) {
-                    $this->service('cache')->delete($this->throttleKey($identifier));
+                    foreach (['', '.count', '.reset'] as $suffix) {
+                        $this->service('cache')->delete($this->throttleKey($identifier).$suffix);
+                    }
                 }
 
                 if (!is_null($this->rehash) && $this->needsRehash($hash)) {
@@ -1100,7 +1122,7 @@ return new class () {
                     return 0;
                 }
 
-                $attempts = $this->service('cache')->get($this->throttleKey($identifier));
+                $attempts = $this->attempts($identifier);
 
                 if (!is_array($attempts) || $attempts['count'] < $this->throttle['max']) {
                     return 0;
@@ -1316,6 +1338,41 @@ return new class () {
             }
 
             /**
+             * Failed login attempts of the current window, null when there are none.
+             *
+             * @return array|null `count` and `reset` (timestamp)
+             */
+            private function attempts(string $identifier)
+            {
+                $cache = $this->service('cache');
+                $key = $this->throttleKey($identifier);
+
+                if (!$this->atomicCount()) {
+                    return $cache->get($key);
+                }
+
+                $count = $cache->get($key.'.count');
+                $reset = $cache->get($key.'.reset');
+
+                if (!is_int($count)) {
+                    return null;
+                }
+
+                // the reset time is written just after the first attempt
+                return ['count' => $count, 'reset' => is_int($reset) ? $reset : time() + 1];
+            }
+
+            /**
+             * Whether the cache driver counts without losing attempts (see `cache->canIncrement()`).
+             */
+            private function atomicCount(): bool
+            {
+                $cache = $this->service('cache');
+
+                return is_object($cache) && method_exists($cache, 'canIncrement') && $cache->canIncrement();
+            }
+
+            /**
              * Count a failed login attempt.
              */
             private function hit(string $identifier)
@@ -1326,6 +1383,25 @@ return new class () {
 
                 $cache = $this->service('cache');
                 $key = $this->throttleKey($identifier);
+
+                if ($this->atomicCount()) {
+                    $decay = max(1, $this->throttle['decay']);
+
+                    $count = $cache->increment($key.'.count', $decay);
+
+                    // the driver can keep the counter of the previous window for a moment after its end
+                    if ($count > 1 && is_int($reset = $cache->get($key.'.reset')) && $reset <= time()) {
+                        $cache->delete($key.'.count');
+                        $count = $cache->increment($key.'.count', $decay);
+                    }
+
+                    if (1 === $count) {
+                        $cache->set($key.'.reset', time() + $decay, $decay);
+                    }
+
+                    return;
+                }
+
                 $attempts = $cache->get($key);
 
                 if (!is_array($attempts) || $attempts['reset'] <= time()) {
@@ -1344,7 +1420,8 @@ return new class () {
              */
             private function throttleKey(string $identifier): string
             {
-                $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+                // the address of the client, like the rate limiter: behind trusted proxies it isn't the one of the proxy
+                $ip = (string) $this->service('request')->ip();
 
                 return 'crystal_auth_throttle.'.sha1(strtolower($identifier).'|'.$ip);
             }
@@ -1406,7 +1483,9 @@ return new class () {
                     : null;
 
                 if (is_null($user)) {
-                    $this->cookie('', time() - 3600);
+                    if (!is_null($token) || !$this->keepUnknownRemember) {
+                        $this->cookie('', time() - 3600);
+                    }
 
                     return null;
                 }
@@ -1675,6 +1754,21 @@ return new class () {
                                 return apcu_exists($key);
                             }
 
+                            public function incrementAtomic($key, $ttl, $by)
+                            {
+                                // the add is retried: the key can expire between it and the increment
+                                for ($attempt = 0; $attempt < 2; $attempt++) {
+                                    apcu_add($key, 0, $ttl ?? 0);
+                                    $value = apcu_inc($key, $by, $success);
+
+                                    if ($success) {
+                                        return $value;
+                                    }
+                                }
+
+                                return false;
+                            }
+
                             public function clearPrefix($prefix)
                             {
                                 apcu_delete(new \APCUIterator('/^'.preg_quote($prefix, '/').'/', APC_ITER_KEY));
@@ -1740,6 +1834,18 @@ return new class () {
                                 }
 
                                 return true;
+                            }
+
+                            public function incrementAtomic($key, $ttl, $by)
+                            {
+                                if (!$this->has($key) || !is_int(unserialize($this->items[$key]['value']))) {
+                                    $this->set($key, 0, $ttl);
+                                }
+
+                                $value = unserialize($this->items[$key]['value']) + $by;
+                                $this->items[$key]['value'] = serialize($value);
+
+                                return $value;
                             }
 
                             public function clearPrefix($prefix)
@@ -1854,6 +1960,37 @@ return new class () {
                              *
                              * @return array|null
                              */
+                            /**
+                             * The read and the write happen while a lock on a file of the directory is held,
+                             * so processes using the same directory don't lose counts.
+                             */
+                            public function incrementAtomic($key, $ttl, $by)
+                            {
+                                $lock = @fopen($this->dir.DIRECTORY_SEPARATOR.'.increment.lock', 'c');
+
+                                if (false === $lock) {
+                                    return false;
+                                }
+
+                                if (!flock($lock, LOCK_EX)) {
+                                    fclose($lock);
+
+                                    return false;
+                                }
+
+                                $data = $this->read($key);
+                                $current = !is_null($data) && is_int($data['value']);
+                                $value = ($current ? $data['value'] : 0) + $by;
+
+                                // the expiration is kept
+                                $stored = $this->set($key, $value, $current ? ($data['expires'] === null ? null : max(1, $data['expires'] - time())) : $ttl);
+
+                                flock($lock, LOCK_UN);
+                                fclose($lock);
+
+                                return $stored ? $value : false;
+                            }
+
                             private function read($key)
                             {
                                 return $this->load($this->path($key));
@@ -2106,6 +2243,22 @@ return new class () {
                                 return $this->memcached->getResultCode() === \Memcached::RES_SUCCESS;
                             }
 
+                            public function incrementAtomic($key, $ttl, $by)
+                            {
+                                $expiration = 0;
+
+                                if ($ttl !== null && $ttl > 0) {
+                                    $expiration = $ttl > 2592000 ? time() + $ttl : $ttl;
+                                }
+
+                                $this->memcached->add($this->key($key), 0, $expiration);
+                                $value = $by >= 0
+                                    ? $this->memcached->increment($this->key($key), $by)
+                                    : $this->memcached->decrement($this->key($key), -$by);
+
+                                return is_int($value) ? $value : false;
+                            }
+
                             /**
                              * Memcached can't list its keys, so namespaces are versioned:
                              * a new version makes the keys stored with the previous one
@@ -2184,8 +2337,17 @@ return new class () {
                             {
                                 $value = $this->redis->get($key);
 
-                                // values are always serialized strings, false means not found
-                                return $value === false ? $default : unserialize($value, ['allowed_classes' => $this->allowedClasses]);
+                                if ($value === false) {
+                                    return $default;
+                                }
+
+                                // counters of incrementAtomic() are plain integers, serialized values never are
+                                if (preg_match('/^-?[0-9]+$/', $value)) {
+                                    return (int) $value;
+                                }
+
+                                // values are always serialized strings
+                                return unserialize($value, ['allowed_classes' => $this->allowedClasses]);
                             }
 
                             public function set($key, $value, $ttl = null)
@@ -2213,6 +2375,18 @@ return new class () {
                             {
                                 // integer since phpredis 4.0, boolean before
                                 return (bool) $this->redis->exists($key);
+                            }
+
+                            public function incrementAtomic($key, $ttl, $by)
+                            {
+                                $value = $this->redis->incrBy($key, $by);
+
+                                // the expiration is set when the key has none, it isn't moved by the next increments
+                                if (is_int($value) && $ttl !== null && $ttl > 0 && -1 === $this->redis->ttl($key)) {
+                                    $this->redis->expire($key, $ttl);
+                                }
+
+                                return is_int($value) ? $value : false;
                             }
 
                             public function clearPrefix($prefix)
@@ -2461,6 +2635,41 @@ return new class () {
                 }
 
                 return static::resolveDriver()->delete($this->namespace.$key);
+            }
+
+            /**
+             * Whether the driver can increment a counter without losing counts when requests run at the same time:
+             * APCu, array, filename, memcached and redis can, the database and chain drivers and the custom ones can't.
+             */
+            public function canIncrement(): bool
+            {
+                return method_exists(static::resolveDriver(), 'incrementAtomic');
+            }
+
+            /**
+             * Adds a number to a counter, a missing one starts from 0. Concurrent requests don't lose counts.
+             *
+             * The time-to-live is set when the counter is created, the next increments don't move it.
+             *
+             * @param  string                    $key Cache key
+             * @param  int|null                  $ttl Time-to-live in seconds of a new counter, forever when null
+             * @param  int                       $by  Number to add, negative to subtract
+             * @return int|null                  The new value, null when the driver can't do it (see canIncrement())
+             * @throws \InvalidArgumentException If key is invalid
+             */
+            public function increment($key, $ttl = null, int $by = 1)
+            {
+                if (!self::isValidKey($key)) {
+                    throw new \InvalidArgumentException("Invalid key: $key");
+                }
+
+                if (!$this->canIncrement()) {
+                    return null;
+                }
+
+                $value = static::resolveDriver()->incrementAtomic($this->namespace.$key, $ttl, $by);
+
+                return is_int($value) ? $value : null;
             }
 
             /**
@@ -2831,6 +3040,9 @@ return new class () {
              *   They repeat the whole request: use them with idempotent requests
              * - retry_delay: milliseconds before the first retry, doubled on each one, 200 by default
              * - curl: false to use PHP streams even when the `curl` extension is available
+             * - public_only: true to refuse hosts resolving to private or reserved addresses (loopback, `10.0.0.0/8`,
+             *   `192.168.0.0/16`, link-local like the metadata of the clouds, ...), also in redirects, when the URL comes from
+             *   a user (SSRF). Needs the `curl` extension, `false` by default
              *
              * @param string $method  HTTP method
              * @param string $url     Absolute URL, `http` or `https`
@@ -2843,8 +3055,8 @@ return new class () {
              */
             public function request(string $method, string $url, array $options = [])
             {
-                $options += ['timeout' => 10, 'redirects' => 5, 'retries' => 0, 'retry_delay' => 200, 'curl' => true];
-                $unknown = array_diff(array_keys($options), ['query', 'headers', 'json', 'form', 'body', 'bearer', 'timeout', 'redirects', 'retries', 'retry_delay', 'curl']);
+                $options += ['timeout' => 10, 'redirects' => 5, 'retries' => 0, 'retry_delay' => 200, 'curl' => true, 'public_only' => false];
+                $unknown = array_diff(array_keys($options), ['query', 'headers', 'json', 'form', 'body', 'bearer', 'timeout', 'redirects', 'retries', 'retry_delay', 'curl', 'public_only']);
 
                 if ($unknown) {
                     throw new InvalidArgumentException('Unknown option: '.implode(', ', $unknown));
@@ -2895,7 +3107,9 @@ return new class () {
 
                 for ($attempt = 1; ; $attempt++) {
                     try {
-                        $response = $this->send($method, $url, $lines, $body, max(1, (int) $options['timeout']), max(0, (int) $options['redirects']), (bool) $options['curl']);
+                        $response = $options['public_only']
+                            ? $this->sendToPublicHosts($method, $url, $lines, $body, max(1, (int) $options['timeout']), max(0, (int) $options['redirects']))
+                            : $this->send($method, $url, $lines, $body, max(1, (int) $options['timeout']), max(0, (int) $options['redirects']), (bool) $options['curl']);
                     } catch (RuntimeException $e) {
                         if ($attempt >= $attempts) {
                             throw $e;
@@ -2941,9 +3155,10 @@ return new class () {
             /**
              * Perform a single attempt with the available transport.
              *
-             * @param string[] $lines Header lines
+             * @param string[] $lines   Header lines
+             * @param string[] $resolve Entries `host:port:address` of curl: the connection goes to that address
              */
-            private function send(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, bool $useCurl)
+            private function send(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, bool $useCurl, array $resolve = [])
             {
                 $raw = [];
 
@@ -2970,6 +3185,10 @@ return new class () {
 
                     if ('' !== $body) {
                         curl_setopt($curl, CURLOPT_POSTFIELDS, $body);
+                    }
+
+                    if ($resolve) {
+                        curl_setopt($curl, CURLOPT_RESOLVE, $resolve);
                     }
 
                     $content = curl_exec($curl);
@@ -3009,6 +3228,126 @@ return new class () {
                 fclose($stream);
 
                 return $this->response(0, $received, (string) $content);
+            }
+
+            /**
+             * Perform a request following the redirects one by one: every host must resolve to public addresses only.
+             *
+             * The connection goes to the address that was checked (`CURLOPT_RESOLVE`), so the name can't resolve to another one
+             * when curl connects. The `Authorization` header isn't sent to another host.
+             *
+             * @param string[]      $lines Header lines
+             * @param callable|null $send  Replaces `send()`, to test the redirects without a network
+             */
+            private function sendToPublicHosts(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, $send = null)
+            {
+                if (!function_exists('curl_init')) {
+                    throw new RuntimeException('The public_only option needs the curl extension.');
+                }
+
+                for ($hop = 0; ; $hop++) {
+                    $parts = parse_url($url);
+                    $host = trim((string) ($parts['host'] ?? ''), '[]');
+                    $port = $parts['port'] ?? ('https' === strtolower($parts['scheme']) ? 443 : 80);
+
+                    $response = call_user_func($send ?? [$this, 'send'], $method, $url, $lines, $body, $timeout, 0, true, [$host.':'.$port.':'.$this->publicAddress($host)]);
+                    $step = $this->followRedirect($response, $url, $method, $body, $lines, $hop >= $redirects);
+
+                    if (is_null($step)) {
+                        return $response;
+                    }
+
+                    list($url, $method, $body, $lines) = $step;
+                }
+            }
+
+            /**
+             * Request that follows a redirect.
+             *
+             * @param object   $response Response with `status()` and `header()`
+             * @param string[] $lines    Header lines
+             * @param bool     $last     Whether the redirects allowed are over
+             *
+             * @throws RuntimeException When the redirect doesn't go to an http or https URL
+             *
+             * @return array|null URL, method, body and header lines of the next request, null when the response isn't followed
+             */
+            private function followRedirect($response, string $url, string $method, string $body, array $lines, bool $last)
+            {
+                $location = $response->header('Location');
+
+                if ($last || $response->status() < 301 || $response->status() > 308 || 304 === $response->status() || is_null($location)) {
+                    return null;
+                }
+
+                $next = $this->location($url, $location);
+
+                if (!preg_match('~^https?://[^\s]+$~i', $next)) {
+                    throw new RuntimeException('Request failed: redirect to an URL that isn\'t http or https.');
+                }
+
+                // the credentials stay with the host that was asked for
+                if (strtolower((string) parse_url($next, PHP_URL_HOST)) !== strtolower((string) parse_url($url, PHP_URL_HOST))) {
+                    $lines = array_values(array_filter($lines, function ($line) {
+                        return 0 !== stripos($line, 'Authorization:');
+                    }));
+                }
+
+                // like browsers and curl do, except for 307 and 308
+                if (!in_array($response->status(), [307, 308], true) && !in_array($method, ['GET', 'HEAD'], true)) {
+                    $method = 'GET';
+                    $body = '';
+                }
+
+                return [$next, $method, $body, $lines];
+            }
+
+            /**
+             * The address a host resolves to, when all of them are public.
+             *
+             * @throws RuntimeException When the host doesn't resolve or one of its addresses is private or reserved
+             */
+            private function publicAddress(string $host): string
+            {
+                // curl is pinned to one of these (IPv4) addresses, so the AAAA records of the name are never used
+                $addresses = false !== filter_var($host, FILTER_VALIDATE_IP) ? [$host] : (array) @gethostbynamel($host);
+
+                if (!$addresses) {
+                    throw new RuntimeException('Request failed: the host '.$host.' can\'t be resolved.');
+                }
+
+                foreach ($addresses as $address) {
+                    if (false === filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+                        throw new RuntimeException('Request failed: the host '.$host.' is a private or reserved address.');
+                    }
+                }
+
+                return $addresses[0];
+            }
+
+            /**
+             * Absolute URL of the `Location` header of a response.
+             */
+            private function location(string $base, string $location): string
+            {
+                if (preg_match('~^[a-z][a-z0-9+.-]*:~i', $location)) {
+                    return $location;
+                }
+
+                $parts = parse_url($base);
+                $origin = $parts['scheme'].'://'.$parts['host'].(isset($parts['port']) ? ':'.$parts['port'] : '');
+
+                if (0 === strpos($location, '//')) {
+                    return $parts['scheme'].':'.$location;
+                }
+
+                if (0 === strpos($location, '/')) {
+                    return $origin.$location;
+                }
+
+                $directory = substr($parts['path'] ?? '/', 0, (int) strrpos($parts['path'] ?? '/', '/') + 1);
+
+                return $origin.$directory.$location;
             }
 
             /**
@@ -6107,8 +6446,9 @@ return new class () {
         /**
          * Rate limiting, the hits are counted in fixed windows using the cache service.
          *
-         * Counters are read and written without locks, so with concurrent requests
-         * the limits are approximate.
+         * With the cache drivers that can increment a counter (APCu, array, filename, memcached and redis, see `canIncrement()`)
+         * concurrent requests don't lose hits. With the others (database, chain, custom drivers) counters are read and written
+         * without locks, so the limits are approximate.
          */
         $deps['limiter'] = new class ($deps) {
             /**
@@ -6137,6 +6477,17 @@ return new class () {
              */
             public function attempt(string $key, int $max, int $seconds): bool
             {
+                if ($this->atomic()) {
+                    // the hit is counted first and given back when over the limit: two requests can't take the last one
+                    if ($this->hit($key, $seconds) > $max) {
+                        $this->service('cache')->increment($this->cacheKey($key).'.count', max(1, $seconds), -1);
+
+                        return false;
+                    }
+
+                    return true;
+                }
+
                 if ($this->tooManyAttempts($key, $max)) {
                     return false;
                 }
@@ -6153,6 +6504,27 @@ return new class () {
              */
             public function hit(string $key, int $seconds): int
             {
+                if ($this->atomic()) {
+                    $cache = $this->service('cache');
+                    $window = max(1, $seconds);
+                    $count = $cache->increment($this->cacheKey($key).'.count', $window);
+
+                    // the driver can keep the counter of the previous window for a moment after its end
+                    if ($count > 1 && is_int($reset = $cache->get($this->cacheKey($key).'.reset')) && $reset <= time()) {
+                        $cache->delete($this->cacheKey($key).'.count');
+                        $count = $cache->increment($this->cacheKey($key).'.count', $window);
+                    }
+
+                    if (is_int($count)) {
+                        // the first hit of the window says when it ends
+                        if (1 === $count) {
+                            $cache->set($this->cacheKey($key).'.reset', time() + $window, $window);
+                        }
+
+                        return $count;
+                    }
+                }
+
                 $hits = $this->read($key);
 
                 if (is_null($hits)) {
@@ -6206,7 +6578,11 @@ return new class () {
              */
             public function clear(string $key)
             {
-                $this->service('cache')->delete($this->cacheKey($key));
+                $cache = $this->service('cache');
+
+                foreach (['', '.count', '.reset'] as $suffix) {
+                    $cache->delete($this->cacheKey($key).$suffix);
+                }
             }
 
             /**
@@ -6292,9 +6668,34 @@ return new class () {
              */
             private function read(string $key)
             {
+                if ($this->atomic()) {
+                    $cache = $this->service('cache');
+                    $count = $cache->get($this->cacheKey($key).'.count');
+                    $reset = $cache->get($this->cacheKey($key).'.reset');
+
+                    if (!is_int($count)) {
+                        return null;
+                    }
+
+                    // the reset time is written just after the first hit
+                    $reset = is_int($reset) ? $reset : time() + 1;
+
+                    return $reset > time() ? ['count' => max(0, $count), 'reset' => $reset] : null;
+                }
+
                 $hits = $this->service('cache')->get($this->cacheKey($key));
 
                 return is_array($hits) && $hits['reset'] > time() ? $hits : null;
+            }
+
+            /**
+             * Whether the cache driver counts without losing hits.
+             */
+            private function atomic(): bool
+            {
+                $cache = $this->service('cache');
+
+                return is_object($cache) && method_exists($cache, 'canIncrement') && $cache->canIncrement();
             }
 
             /**
@@ -7877,6 +8278,16 @@ return new class () {
                 $available = 'failed_at IS NULL AND available_at <= ? AND (reserved_at IS NULL OR reserved_at <= ?)';
                 $params = [$now, $now - $this->options['retry_after']];
 
+                // a job that stopped its worker (fatal error, time limit) never reaches the catch of process(): after the last
+                // attempt it's failed here, or it would be taken again forever
+                $database->query(
+                    sprintf(
+                        'UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE queue_name = ? AND failed_at IS NULL AND attempts >= ? AND reserved_at IS NOT NULL AND reserved_at <= ?',
+                        $this->table()
+                    ),
+                    [$now, 'The worker stopped before the job finished.', $queue, $this->options['tries'], $now - $this->options['retry_after']]
+                );
+
                 $rows = $database->query(
                     sprintf('SELECT * FROM %s WHERE queue_name = ? AND %s ORDER BY available_at, id LIMIT 1', $this->table(), $available),
                     array_merge([$queue], $params)
@@ -7927,13 +8338,13 @@ return new class () {
 
                     if ($final) {
                         $database->query(
-                            sprintf('UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ?', $this->table()),
-                            [time(), $error, $row['id']]
+                            sprintf('UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ? AND reservation = ?', $this->table()),
+                            [time(), $error, $row['id'], $row['reservation']]
                         );
                     } else {
                         $database->query(
-                            sprintf('UPDATE %s SET available_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ?', $this->table()),
-                            [time() + $this->options['backoff'] * $job['attempts'], $error, $row['id']]
+                            sprintf('UPDATE %s SET available_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ? AND reservation = ?', $this->table()),
+                            [time() + $this->options['backoff'] * $job['attempts'], $error, $row['id'], $row['reservation']]
                         );
                     }
 
@@ -7946,7 +8357,11 @@ return new class () {
                     return;
                 }
 
-                $database->delete($this->options['table'], $row['id']);
+                // only the worker holding the reservation deletes the job: after `retry_after` another one may have taken it
+                $database->query(
+                    sprintf('DELETE FROM %s WHERE id = ? AND reservation = ?', $this->table()),
+                    [$row['id'], $row['reservation']]
+                );
             }
 
             /**
@@ -9992,10 +10407,13 @@ return new class () {
              * @param string   $name       Unique name of the task
              * @param string   $expression Cron expression or alias
              * @param callable $callback   Function invoked when the task is due
+             * @param int      $lock       Seconds a running task keeps its lock in the cache: a run of the same task starting
+             *                             before it ends is skipped (0, the default, doesn't lock). The cache driver must be
+             *                             shared by the processes and the lock must outlast the task, or it's released too early.
              *
              * @throws InvalidArgumentException When the name is already registered or the expression isn't valid
              */
-            public function add(string $name, string $expression, callable $callback)
+            public function add(string $name, string $expression, callable $callback, int $lock = 0)
             {
                 if (isset($this->tasks[$name])) {
                     throw new InvalidArgumentException(sprintf('Task "%s" already registered.', $name));
@@ -10006,7 +10424,7 @@ return new class () {
                 // the expression is checked now, not when the task is due
                 $this->matches($expression, 0);
 
-                $this->tasks[$name] = ['callback' => $callback, 'expression' => $expression];
+                $this->tasks[$name] = ['callback' => $callback, 'expression' => $expression, 'lock' => max(0, $lock)];
             }
 
             /**
@@ -10038,6 +10456,19 @@ return new class () {
                 $results = [];
 
                 foreach ($this->due($time) as $name) {
+                    $lock = $this->tasks[$name]['lock'];
+                    $cache = $lock > 0 ? $this->cache() : null;
+                    $key = 'crystal_scheduler.'.sha1($name);
+
+                    // still running: not in the results
+                    if (!is_null($cache) && $cache->has($key)) {
+                        continue;
+                    }
+
+                    if (!is_null($cache)) {
+                        $cache->set($key, true, $lock);
+                    }
+
                     try {
                         call_user_func($this->tasks[$name]['callback']);
 
@@ -10049,10 +10480,26 @@ return new class () {
                         if (is_object($errors) && method_exists($errors, 'report')) {
                             $errors->report($exception);
                         }
+                    } finally {
+                        if (!is_null($cache)) {
+                            $cache->delete($key);
+                        }
                     }
                 }
 
                 return $results;
+            }
+
+            /**
+             * The cache service, it can be replaced at runtime.
+             *
+             * @return object
+             */
+            private function cache()
+            {
+                $cache = $this->deps['cache'];
+
+                return is_callable($cache) ? call_user_func($cache) : $cache;
             }
 
             /**
@@ -10313,11 +10760,14 @@ return new class () {
             /**
              * Store the values of a form for the next request, so the form can be
              * shown again with them. Fields containing "password" aren't stored.
+             *
+             * @param array    $input  Values of the form, by field name
+             * @param string[] $except Other fields not to store, like `card_number` or `token`
              */
-            public function flashInput(array $input)
+            public function flashInput(array $input, array $except = [])
             {
-                $this->flash('crystal:input', array_filter($input, function ($field) {
-                    return false === stripos((string) $field, 'password');
+                $this->flash('crystal:input', array_filter($input, function ($field) use ($except) {
+                    return false === stripos((string) $field, 'password') && !in_array($field, $except, true);
                 }, ARRAY_FILTER_USE_KEY));
             }
 
