@@ -26,6 +26,21 @@ $mf(function () use ($mf) {
         }
     }
 
+    // public addresses are accepted, a name that doesn't resolve is refused
+    $address = new ReflectionMethod($client, 'publicAddress');
+    if (PHP_VERSION_ID < 80100) {
+        $address->setAccessible(true);
+    }
+
+    echo $address->invoke($client, '93.184.216.34'), "\n";
+    echo $address->invoke($client, '2606:4700:4700::1111'), "\n";
+
+    try {
+        $address->invoke($client, 'host.invalid');
+    } catch (RuntimeException $e) {
+        echo $e->getMessage(), "\n";
+    }
+
     // redirects are resolved like browsers do
     $location = new ReflectionMethod($client, 'location');
     if (PHP_VERSION_ID < 80100) {
@@ -45,6 +60,9 @@ Request failed: the host 192.168.0.1 is a private or reserved address.
 Request failed: the host 169.254.169.254 is a private or reserved address.
 Request failed: the host ::1 is a private or reserved address.
 Request failed: the host localhost is a private or reserved address.
+93.184.216.34
+2606:4700:4700::1111
+Request failed: the host host.invalid can't be resolved.
 https://other.test/x
 http://other.test/x
 http://example.com:8080/x?a=1
