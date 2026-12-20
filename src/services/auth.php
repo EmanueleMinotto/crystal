@@ -974,7 +974,8 @@ $deps['auth'] = new class ($deps) {
      */
     private function throttleKey(string $identifier): string
     {
-        $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+        // the address of the client, like the rate limiter: behind trusted proxies it isn't the one of the proxy
+        $ip = (string) $this->service('request')->ip();
 
         return 'crystal_auth_throttle.'.sha1(strtolower($identifier).'|'.$ip);
     }

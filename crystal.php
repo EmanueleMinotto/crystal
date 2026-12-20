@@ -1364,7 +1364,8 @@ return new class () {
              */
             private function throttleKey(string $identifier): string
             {
-                $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+                // the address of the client, like the rate limiter: behind trusted proxies it isn't the one of the proxy
+                $ip = (string) $this->service('request')->ip();
 
                 return 'crystal_auth_throttle.'.sha1(strtolower($identifier).'|'.$ip);
             }
@@ -7899,6 +7900,16 @@ return new class () {
                 $available = 'failed_at IS NULL AND available_at <= ? AND (reserved_at IS NULL OR reserved_at <= ?)';
                 $params = [$now, $now - $this->options['retry_after']];
 
+                // a job that stopped its worker (fatal error, time limit) never reaches the catch of process(): after the last
+                // attempt it's failed here, or it would be taken again forever
+                $database->query(
+                    sprintf(
+                        'UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE queue_name = ? AND failed_at IS NULL AND attempts >= ? AND reserved_at IS NOT NULL AND reserved_at <= ?',
+                        $this->table()
+                    ),
+                    [$now, 'The worker stopped before the job finished.', $queue, $this->options['tries'], $now - $this->options['retry_after']]
+                );
+
                 $rows = $database->query(
                     sprintf('SELECT * FROM %s WHERE queue_name = ? AND %s ORDER BY available_at, id LIMIT 1', $this->table(), $available),
                     array_merge([$queue], $params)
@@ -7949,13 +7960,13 @@ return new class () {
 
                     if ($final) {
                         $database->query(
-                            sprintf('UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ?', $this->table()),
-                            [time(), $error, $row['id']]
+                            sprintf('UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ? AND reservation = ?', $this->table()),
+                            [time(), $error, $row['id'], $row['reservation']]
                         );
                     } else {
                         $database->query(
-                            sprintf('UPDATE %s SET available_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ?', $this->table()),
-                            [time() + $this->options['backoff'] * $job['attempts'], $error, $row['id']]
+                            sprintf('UPDATE %s SET available_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ? AND reservation = ?', $this->table()),
+                            [time() + $this->options['backoff'] * $job['attempts'], $error, $row['id'], $row['reservation']]
                         );
                     }
 
@@ -7968,7 +7979,11 @@ return new class () {
                     return;
                 }
 
-                $database->delete($this->options['table'], $row['id']);
+                // only the worker holding the reservation deletes the job: after `retry_after` another one may have taken it
+                $database->query(
+                    sprintf('DELETE FROM %s WHERE id = ? AND reservation = ?', $this->table()),
+                    [$row['id'], $row['reservation']]
+                );
             }
 
             /**
