@@ -197,8 +197,9 @@ $deps['upload'] = new class ($deps) {
                 return [415, 'This type of file is not allowed.'];
             }
 
-            // the detection depends on the version of libmagic: the text files are checked by what they start with
-            if ('' === $type || 0 === strpos($type, 'text/')) {
+            // the detection depends on the version of libmagic: the files that aren't a known binary format are
+            // checked by what they start with
+            if (!preg_match('#^(image|audio|video)/|^application/(pdf|zip)$#', $type)) {
                 $head = (string) @file_get_contents($file['tmp_name'], false, null, 0, 2048);
 
                 if (preg_match('/<\s*(?:svg|html|script|iframe|body|head|!doctype\s+html|\?xml)/i', $head)) {
