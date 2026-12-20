@@ -980,7 +980,9 @@ return new class () {
                 }
 
                 if (!is_null($this->throttle)) {
-                    $this->service('cache')->delete($this->throttleKey($identifier));
+                    foreach (['', '.count', '.reset'] as $suffix) {
+                        $this->service('cache')->delete($this->throttleKey($identifier).$suffix);
+                    }
                 }
 
                 if (!is_null($this->rehash) && $this->needsRehash($hash)) {
@@ -1100,7 +1102,7 @@ return new class () {
                     return 0;
                 }
 
-                $attempts = $this->service('cache')->get($this->throttleKey($identifier));
+                $attempts = $this->attempts($identifier);
 
                 if (!is_array($attempts) || $attempts['count'] < $this->throttle['max']) {
                     return 0;
@@ -1316,6 +1318,41 @@ return new class () {
             }
 
             /**
+             * Failed login attempts of the current window, null when there are none.
+             *
+             * @return array|null `count` and `reset` (timestamp)
+             */
+            private function attempts(string $identifier)
+            {
+                $cache = $this->service('cache');
+                $key = $this->throttleKey($identifier);
+
+                if (!$this->atomicCount()) {
+                    return $cache->get($key);
+                }
+
+                $count = $cache->get($key.'.count');
+                $reset = $cache->get($key.'.reset');
+
+                if (!is_int($count)) {
+                    return null;
+                }
+
+                // the reset time is written just after the first attempt
+                return ['count' => $count, 'reset' => is_int($reset) ? $reset : time() + 1];
+            }
+
+            /**
+             * Whether the cache driver counts without losing attempts (see `cache->canIncrement()`).
+             */
+            private function atomicCount(): bool
+            {
+                $cache = $this->service('cache');
+
+                return is_object($cache) && method_exists($cache, 'canIncrement') && $cache->canIncrement();
+            }
+
+            /**
              * Count a failed login attempt.
              */
             private function hit(string $identifier)
@@ -1326,6 +1363,25 @@ return new class () {
 
                 $cache = $this->service('cache');
                 $key = $this->throttleKey($identifier);
+
+                if ($this->atomicCount()) {
+                    $decay = max(1, $this->throttle['decay']);
+
+                    $count = $cache->increment($key.'.count', $decay);
+
+                    // the driver can keep the counter of the previous window for a moment after its end
+                    if ($count > 1 && is_int($reset = $cache->get($key.'.reset')) && $reset <= time()) {
+                        $cache->delete($key.'.count');
+                        $count = $cache->increment($key.'.count', $decay);
+                    }
+
+                    if (1 === $count) {
+                        $cache->set($key.'.reset', time() + $decay, $decay);
+                    }
+
+                    return;
+                }
+
                 $attempts = $cache->get($key);
 
                 if (!is_array($attempts) || $attempts['reset'] <= time()) {
@@ -1675,6 +1731,21 @@ return new class () {
                                 return apcu_exists($key);
                             }
 
+                            public function incrementAtomic($key, $ttl, $by)
+                            {
+                                // the add is retried: the key can expire between it and the increment
+                                for ($attempt = 0; $attempt < 2; $attempt++) {
+                                    apcu_add($key, 0, $ttl ?? 0);
+                                    $value = apcu_inc($key, $by, $success);
+
+                                    if ($success) {
+                                        return $value;
+                                    }
+                                }
+
+                                return false;
+                            }
+
                             public function clearPrefix($prefix)
                             {
                                 apcu_delete(new \APCUIterator('/^'.preg_quote($prefix, '/').'/', APC_ITER_KEY));
@@ -1740,6 +1811,18 @@ return new class () {
                                 }
 
                                 return true;
+                            }
+
+                            public function incrementAtomic($key, $ttl, $by)
+                            {
+                                if (!$this->has($key) || !is_int(unserialize($this->items[$key]['value']))) {
+                                    $this->set($key, 0, $ttl);
+                                }
+
+                                $value = unserialize($this->items[$key]['value']) + $by;
+                                $this->items[$key]['value'] = serialize($value);
+
+                                return $value;
                             }
 
                             public function clearPrefix($prefix)
@@ -1854,6 +1937,37 @@ return new class () {
                              *
                              * @return array|null
                              */
+                            /**
+                             * The read and the write happen while a lock on a file of the directory is held,
+                             * so processes using the same directory don't lose counts.
+                             */
+                            public function incrementAtomic($key, $ttl, $by)
+                            {
+                                $lock = @fopen($this->dir.DIRECTORY_SEPARATOR.'.increment.lock', 'c');
+
+                                if (false === $lock) {
+                                    return false;
+                                }
+
+                                if (!flock($lock, LOCK_EX)) {
+                                    fclose($lock);
+
+                                    return false;
+                                }
+
+                                $data = $this->read($key);
+                                $current = !is_null($data) && is_int($data['value']);
+                                $value = ($current ? $data['value'] : 0) + $by;
+
+                                // the expiration is kept
+                                $stored = $this->set($key, $value, $current ? ($data['expires'] === null ? null : max(1, $data['expires'] - time())) : $ttl);
+
+                                flock($lock, LOCK_UN);
+                                fclose($lock);
+
+                                return $stored ? $value : false;
+                            }
+
                             private function read($key)
                             {
                                 return $this->load($this->path($key));
@@ -2106,6 +2220,22 @@ return new class () {
                                 return $this->memcached->getResultCode() === \Memcached::RES_SUCCESS;
                             }
 
+                            public function incrementAtomic($key, $ttl, $by)
+                            {
+                                $expiration = 0;
+
+                                if ($ttl !== null && $ttl > 0) {
+                                    $expiration = $ttl > 2592000 ? time() + $ttl : $ttl;
+                                }
+
+                                $this->memcached->add($this->key($key), 0, $expiration);
+                                $value = $by >= 0
+                                    ? $this->memcached->increment($this->key($key), $by)
+                                    : $this->memcached->decrement($this->key($key), -$by);
+
+                                return is_int($value) ? $value : false;
+                            }
+
                             /**
                              * Memcached can't list its keys, so namespaces are versioned:
                              * a new version makes the keys stored with the previous one
@@ -2184,8 +2314,17 @@ return new class () {
                             {
                                 $value = $this->redis->get($key);
 
-                                // values are always serialized strings, false means not found
-                                return $value === false ? $default : unserialize($value, ['allowed_classes' => $this->allowedClasses]);
+                                if ($value === false) {
+                                    return $default;
+                                }
+
+                                // counters of incrementAtomic() are plain integers, serialized values never are
+                                if (preg_match('/^-?[0-9]+$/', $value)) {
+                                    return (int) $value;
+                                }
+
+                                // values are always serialized strings
+                                return unserialize($value, ['allowed_classes' => $this->allowedClasses]);
                             }
 
                             public function set($key, $value, $ttl = null)
@@ -2213,6 +2352,18 @@ return new class () {
                             {
                                 // integer since phpredis 4.0, boolean before
                                 return (bool) $this->redis->exists($key);
+                            }
+
+                            public function incrementAtomic($key, $ttl, $by)
+                            {
+                                $value = $this->redis->incrBy($key, $by);
+
+                                // the expiration is set when the key has none, it isn't moved by the next increments
+                                if (is_int($value) && $ttl !== null && $ttl > 0 && -1 === $this->redis->ttl($key)) {
+                                    $this->redis->expire($key, $ttl);
+                                }
+
+                                return is_int($value) ? $value : false;
                             }
 
                             public function clearPrefix($prefix)
@@ -2461,6 +2612,41 @@ return new class () {
                 }
 
                 return static::resolveDriver()->delete($this->namespace.$key);
+            }
+
+            /**
+             * Whether the driver can increment a counter without losing counts when requests run at the same time:
+             * APCu, array, filename, memcached and redis can, the database and chain drivers and the custom ones can't.
+             */
+            public function canIncrement(): bool
+            {
+                return method_exists(static::resolveDriver(), 'incrementAtomic');
+            }
+
+            /**
+             * Adds a number to a counter, a missing one starts from 0. Concurrent requests don't lose counts.
+             *
+             * The time-to-live is set when the counter is created, the next increments don't move it.
+             *
+             * @param  string                    $key Cache key
+             * @param  int|null                  $ttl Time-to-live in seconds of a new counter, forever when null
+             * @param  int                       $by  Number to add, negative to subtract
+             * @return int|null                  The new value, null when the driver can't do it (see canIncrement())
+             * @throws \InvalidArgumentException If key is invalid
+             */
+            public function increment($key, $ttl = null, int $by = 1)
+            {
+                if (!self::isValidKey($key)) {
+                    throw new \InvalidArgumentException("Invalid key: $key");
+                }
+
+                if (!$this->canIncrement()) {
+                    return null;
+                }
+
+                $value = static::resolveDriver()->incrementAtomic($this->namespace.$key, $ttl, $by);
+
+                return is_int($value) ? $value : null;
             }
 
             /**
@@ -6107,8 +6293,9 @@ return new class () {
         /**
          * Rate limiting, the hits are counted in fixed windows using the cache service.
          *
-         * Counters are read and written without locks, so with concurrent requests
-         * the limits are approximate.
+         * With the cache drivers that can increment a counter (APCu, array, filename, memcached and redis, see `canIncrement()`)
+         * concurrent requests don't lose hits. With the others (database, chain, custom drivers) counters are read and written
+         * without locks, so the limits are approximate.
          */
         $deps['limiter'] = new class ($deps) {
             /**
@@ -6137,6 +6324,17 @@ return new class () {
              */
             public function attempt(string $key, int $max, int $seconds): bool
             {
+                if ($this->atomic()) {
+                    // the hit is counted first and given back when over the limit: two requests can't take the last one
+                    if ($this->hit($key, $seconds) > $max) {
+                        $this->service('cache')->increment($this->cacheKey($key).'.count', max(1, $seconds), -1);
+
+                        return false;
+                    }
+
+                    return true;
+                }
+
                 if ($this->tooManyAttempts($key, $max)) {
                     return false;
                 }
@@ -6153,6 +6351,27 @@ return new class () {
              */
             public function hit(string $key, int $seconds): int
             {
+                if ($this->atomic()) {
+                    $cache = $this->service('cache');
+                    $window = max(1, $seconds);
+                    $count = $cache->increment($this->cacheKey($key).'.count', $window);
+
+                    // the driver can keep the counter of the previous window for a moment after its end
+                    if ($count > 1 && is_int($reset = $cache->get($this->cacheKey($key).'.reset')) && $reset <= time()) {
+                        $cache->delete($this->cacheKey($key).'.count');
+                        $count = $cache->increment($this->cacheKey($key).'.count', $window);
+                    }
+
+                    if (is_int($count)) {
+                        // the first hit of the window says when it ends
+                        if (1 === $count) {
+                            $cache->set($this->cacheKey($key).'.reset', time() + $window, $window);
+                        }
+
+                        return $count;
+                    }
+                }
+
                 $hits = $this->read($key);
 
                 if (is_null($hits)) {
@@ -6206,7 +6425,11 @@ return new class () {
              */
             public function clear(string $key)
             {
-                $this->service('cache')->delete($this->cacheKey($key));
+                $cache = $this->service('cache');
+
+                foreach (['', '.count', '.reset'] as $suffix) {
+                    $cache->delete($this->cacheKey($key).$suffix);
+                }
             }
 
             /**
@@ -6292,9 +6515,34 @@ return new class () {
              */
             private function read(string $key)
             {
+                if ($this->atomic()) {
+                    $cache = $this->service('cache');
+                    $count = $cache->get($this->cacheKey($key).'.count');
+                    $reset = $cache->get($this->cacheKey($key).'.reset');
+
+                    if (!is_int($count)) {
+                        return null;
+                    }
+
+                    // the reset time is written just after the first hit
+                    $reset = is_int($reset) ? $reset : time() + 1;
+
+                    return $reset > time() ? ['count' => max(0, $count), 'reset' => $reset] : null;
+                }
+
                 $hits = $this->service('cache')->get($this->cacheKey($key));
 
                 return is_array($hits) && $hits['reset'] > time() ? $hits : null;
+            }
+
+            /**
+             * Whether the cache driver counts without losing hits.
+             */
+            private function atomic(): bool
+            {
+                $cache = $this->service('cache');
+
+                return is_object($cache) && method_exists($cache, 'canIncrement') && $cache->canIncrement();
             }
 
             /**

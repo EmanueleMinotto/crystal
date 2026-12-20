@@ -86,5 +86,5 @@ $limiter->clear($key);                 // reset the counter
 
 ## Limits
 
-Counters have no locks, so many concurrent requests can exceed the limit slightly.
+With the APCu, array, filesystem, Memcached and Redis [[Cache]] drivers hits are counted with an atomic increment, so concurrent requests lose none. With the database and chain drivers and custom ones counters have no locks, so many concurrent requests can exceed the limit slightly.
 For failed logins, use the throttling of [[Authentication]].

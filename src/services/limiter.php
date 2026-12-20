@@ -3,8 +3,9 @@
 /**
  * Rate limiting, the hits are counted in fixed windows using the cache service.
  *
- * Counters are read and written without locks, so with concurrent requests
- * the limits are approximate.
+ * With the cache drivers that can increment a counter (APCu, array, filename, memcached and redis, see `canIncrement()`)
+ * concurrent requests don't lose hits. With the others (database, chain, custom drivers) counters are read and written
+ * without locks, so the limits are approximate.
  */
 $deps['limiter'] = new class ($deps) {
     /**
@@ -33,6 +34,17 @@ $deps['limiter'] = new class ($deps) {
      */
     public function attempt(string $key, int $max, int $seconds): bool
     {
+        if ($this->atomic()) {
+            // the hit is counted first and given back when over the limit: two requests can't take the last one
+            if ($this->hit($key, $seconds) > $max) {
+                $this->service('cache')->increment($this->cacheKey($key).'.count', max(1, $seconds), -1);
+
+                return false;
+            }
+
+            return true;
+        }
+
         if ($this->tooManyAttempts($key, $max)) {
             return false;
         }
@@ -49,6 +61,27 @@ $deps['limiter'] = new class ($deps) {
      */
     public function hit(string $key, int $seconds): int
     {
+        if ($this->atomic()) {
+            $cache = $this->service('cache');
+            $window = max(1, $seconds);
+            $count = $cache->increment($this->cacheKey($key).'.count', $window);
+
+            // the driver can keep the counter of the previous window for a moment after its end
+            if ($count > 1 && is_int($reset = $cache->get($this->cacheKey($key).'.reset')) && $reset <= time()) {
+                $cache->delete($this->cacheKey($key).'.count');
+                $count = $cache->increment($this->cacheKey($key).'.count', $window);
+            }
+
+            if (is_int($count)) {
+                // the first hit of the window says when it ends
+                if (1 === $count) {
+                    $cache->set($this->cacheKey($key).'.reset', time() + $window, $window);
+                }
+
+                return $count;
+            }
+        }
+
         $hits = $this->read($key);
 
         if (is_null($hits)) {
@@ -102,7 +135,11 @@ $deps['limiter'] = new class ($deps) {
      */
     public function clear(string $key)
     {
-        $this->service('cache')->delete($this->cacheKey($key));
+        $cache = $this->service('cache');
+
+        foreach (['', '.count', '.reset'] as $suffix) {
+            $cache->delete($this->cacheKey($key).$suffix);
+        }
     }
 
     /**
@@ -188,9 +225,34 @@ $deps['limiter'] = new class ($deps) {
      */
     private function read(string $key)
     {
+        if ($this->atomic()) {
+            $cache = $this->service('cache');
+            $count = $cache->get($this->cacheKey($key).'.count');
+            $reset = $cache->get($this->cacheKey($key).'.reset');
+
+            if (!is_int($count)) {
+                return null;
+            }
+
+            // the reset time is written just after the first hit
+            $reset = is_int($reset) ? $reset : time() + 1;
+
+            return $reset > time() ? ['count' => max(0, $count), 'reset' => $reset] : null;
+        }
+
         $hits = $this->service('cache')->get($this->cacheKey($key));
 
         return is_array($hits) && $hits['reset'] > time() ? $hits : null;
+    }
+
+    /**
+     * Whether the cache driver counts without losing hits.
+     */
+    private function atomic(): bool
+    {
+        $cache = $this->service('cache');
+
+        return is_object($cache) && method_exists($cache, 'canIncrement') && $cache->canIncrement();
     }
 
     /**

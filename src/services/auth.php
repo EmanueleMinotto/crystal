@@ -590,7 +590,9 @@ $deps['auth'] = new class ($deps) {
         }
 
         if (!is_null($this->throttle)) {
-            $this->service('cache')->delete($this->throttleKey($identifier));
+            foreach (['', '.count', '.reset'] as $suffix) {
+                $this->service('cache')->delete($this->throttleKey($identifier).$suffix);
+            }
         }
 
         if (!is_null($this->rehash) && $this->needsRehash($hash)) {
@@ -710,7 +712,7 @@ $deps['auth'] = new class ($deps) {
             return 0;
         }
 
-        $attempts = $this->service('cache')->get($this->throttleKey($identifier));
+        $attempts = $this->attempts($identifier);
 
         if (!is_array($attempts) || $attempts['count'] < $this->throttle['max']) {
             return 0;
@@ -926,6 +928,41 @@ $deps['auth'] = new class ($deps) {
     }
 
     /**
+     * Failed login attempts of the current window, null when there are none.
+     *
+     * @return array|null `count` and `reset` (timestamp)
+     */
+    private function attempts(string $identifier)
+    {
+        $cache = $this->service('cache');
+        $key = $this->throttleKey($identifier);
+
+        if (!$this->atomicCount()) {
+            return $cache->get($key);
+        }
+
+        $count = $cache->get($key.'.count');
+        $reset = $cache->get($key.'.reset');
+
+        if (!is_int($count)) {
+            return null;
+        }
+
+        // the reset time is written just after the first attempt
+        return ['count' => $count, 'reset' => is_int($reset) ? $reset : time() + 1];
+    }
+
+    /**
+     * Whether the cache driver counts without losing attempts (see `cache->canIncrement()`).
+     */
+    private function atomicCount(): bool
+    {
+        $cache = $this->service('cache');
+
+        return is_object($cache) && method_exists($cache, 'canIncrement') && $cache->canIncrement();
+    }
+
+    /**
      * Count a failed login attempt.
      */
     private function hit(string $identifier)
@@ -936,6 +973,25 @@ $deps['auth'] = new class ($deps) {
 
         $cache = $this->service('cache');
         $key = $this->throttleKey($identifier);
+
+        if ($this->atomicCount()) {
+            $decay = max(1, $this->throttle['decay']);
+
+            $count = $cache->increment($key.'.count', $decay);
+
+            // the driver can keep the counter of the previous window for a moment after its end
+            if ($count > 1 && is_int($reset = $cache->get($key.'.reset')) && $reset <= time()) {
+                $cache->delete($key.'.count');
+                $count = $cache->increment($key.'.count', $decay);
+            }
+
+            if (1 === $count) {
+                $cache->set($key.'.reset', time() + $decay, $decay);
+            }
+
+            return;
+        }
+
         $attempts = $cache->get($key);
 
         if (!is_array($attempts) || $attempts['reset'] <= time()) {
