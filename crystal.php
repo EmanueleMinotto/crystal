@@ -9170,6 +9170,16 @@ return new class () {
                     )
                 );
 
+                // the workers look for the next job by queue and availability
+                $index = sprintf('CREATE INDEX %s ON %s (queue_name, failed_at, available_at)', $database->quoteIdentifier(str_replace('.', '_', $this->options['table']).'_next'), $this->table());
+
+                try {
+                    // MySQL has no IF NOT EXISTS for the indexes
+                    $database->query('mysql' === $database->driver() ? $index : str_replace('CREATE INDEX', 'CREATE INDEX IF NOT EXISTS', $index));
+                } catch (PDOException $exception) {
+                    // already created
+                }
+
                 $this->ready = true;
             }
 
@@ -13376,7 +13386,8 @@ return new class () {
                 switch ($args[0]) {
                     case 'router:not-found':
                         if (!empty($_SERVER['REQUEST_URI'])) {
-                            return '(?!('.implode('|', $matches).')$).*';
+                            // the names of the subpatterns are removed: routes sharing one ({id}) would be a compilation error
+                            return '(?!('.preg_replace('/\(\?P?<[a-zA-Z_][a-zA-Z0-9_]*>/', '(?:', implode('|', $matches)).')$).*';
                         }
 
                         break;
@@ -13765,10 +13776,8 @@ return new class () {
             assert(is_string($method));
             assert(is_numeric($priority));
 
-            // match stored as unique using the Adler-32 algorithm that is faster than md5
-            // http://en.wikipedia.org/wiki/Adler-32
-            // http://3v4l.org/7MC3j
-            $matches[hash('adler32', $regex)] = $regex;
+            // stored as unique, the regex is the key: a hash of it could collide with another route
+            $matches[$regex] = $regex;
 
             if (!$routing['finalizer']) {
                 register_shutdown_function($finalize);
