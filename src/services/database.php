@@ -637,8 +637,8 @@ $deps['database'] = new class () {
             }
 
             /**
-             * Delete the rows with `delete()` as a mark: they're left out of the queries
-             * (and `delete()` can't be undone only if `forceDelete()` is used).
+             * Make `delete()` mark the rows with the time of the deletion instead of removing them: the
+             * marked rows are left out of the queries, `restore()` brings them back and `forceDelete()` removes them.
              *
              * @param string $column Column with the time of the deletion, null when not deleted
              */
