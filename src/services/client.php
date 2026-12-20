@@ -306,13 +306,8 @@ $deps['client'] = new class () {
      */
     private function publicAddress(string $host): string
     {
+        // curl is pinned to one of these (IPv4) addresses, so the AAAA records of the name are never used
         $addresses = false !== filter_var($host, FILTER_VALIDATE_IP) ? [$host] : (array) @gethostbynamel($host);
-
-        if (!$addresses && false === filter_var($host, FILTER_VALIDATE_IP)) {
-            foreach ((array) @dns_get_record($host, DNS_AAAA) as $record) {
-                $addresses[] = $record['ipv6'];
-            }
-        }
 
         if (!$addresses) {
             throw new RuntimeException('Request failed: the host '.$host.' can\'t be resolved.');

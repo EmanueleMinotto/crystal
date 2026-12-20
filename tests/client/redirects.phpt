@@ -94,14 +94,6 @@ $mf(function () use ($mf) {
         echo "refused\n";
     }
 
-    // a name with only an AAAA record: a public address, or refused when the DNS isn't reachable
-    try {
-        $found = $address->invoke($client, 'ipv6.google.com');
-        echo false !== filter_var($found, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) ? "public\n" : "private\n";
-    } catch (RuntimeException $e) {
-        echo "public\n";
-    }
-
     // other schemes are refused
     try {
         $step(302, 'ftp://other.test/x');
@@ -130,5 +122,4 @@ POST http://93.184.216.34/start 93.184.216.34:80:93.184.216.34
 GET http://93.184.216.34/next 93.184.216.34:80:93.184.216.34
 302
 refused
-public
 Request failed: redirect to an URL that isn't http or https.
