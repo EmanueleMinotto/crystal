@@ -39,6 +39,7 @@ $client->put('https://example.com/file', ['body' => $content, 'headers' => ['Con
 | `retries` | other attempts after a connection error or a 429, 502, 503 or 504 status, `0` by default |
 | `retry_delay` | milliseconds before the first retry, doubled on each one, `200` by default |
 | `curl` | `false` to use PHP streams even when the `curl` extension is available |
+| `max_size` | maximum size of the body in bytes, the request fails with a `RuntimeException` when the response is larger; `0` (no limit) by default |
 | `public_only` | `true` to refuse hosts with private or reserved addresses, see [Security](#security); needs `curl`, `false` by default |
 
 Unknown options, invalid headers and URLs that aren't absolute `http` or `https` throw `InvalidArgumentException`.
@@ -58,5 +59,5 @@ Unknown options, invalid headers and URLs that aren't absolute `http` or `https`
 
 -   the certificates of HTTPS servers are verified
 -   only `http` and `https` are allowed, also in redirects
--   don't build the URL from user input without checking it, or visitors can make your server request anything, like your internal network (SSRF). With `'public_only' => true` a host resolving to a private or reserved address (`127.0.0.1`, `10.0.0.0/8`, `192.168.0.0/16`, `169.254.169.254` of the clouds, `::1`, ...) throws `RuntimeException`. The check is repeated at every redirect, redirects are followed one by one, `Authorization` isn't sent to another host and the connection goes to the address that was checked, so the name can't change it meanwhile. Names are resolved to IPv4 addresses (IPv6 addresses written in the URL are accepted), a name with only IPv6 addresses is refused. It needs the `curl` extension
+-   don't build the URL from user input without checking it, or visitors can make your server request anything, like your internal network (SSRF). With `'public_only' => true` a host resolving to a private or reserved address (`127.0.0.1`, `10.0.0.0/8`, `192.168.0.0/16`, `169.254.169.254` of the clouds, `::1`, ...) throws `RuntimeException`. The check is repeated at every redirect, redirects are followed one by one, `Authorization`, `Proxy-Authorization` and `Cookie` aren't sent to another host and the connection goes to the address that was checked, so the name can't change it meanwhile. Names are resolved to IPv4 addresses (IPv6 addresses written in the URL are accepted), a name with only IPv6 addresses is refused. It needs the `curl` extension
 -   retries repeat the whole request, use them with idempotent requests (GET, PUT, DELETE)

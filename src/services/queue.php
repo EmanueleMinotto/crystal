@@ -116,12 +116,12 @@ $deps['queue'] = new class ($deps) {
     {
         $encoded = $this->encode($payload);
 
-        $this->prepare();
-
         $now = time();
         $id = sprintf('%010d%06d%s', $now, (int) (fmod(microtime(true), 1) * 1000000), bin2hex(random_bytes(3)));
 
-        return $this->insert($id, $job, $encoded, $delay, $queue);
+        return $this->ensured(function () use ($id, $job, $encoded, $delay, $queue) {
+            return $this->insert($id, $job, $encoded, $delay, $queue);
+        });
     }
 
     /**
@@ -134,25 +134,25 @@ $deps['queue'] = new class ($deps) {
     {
         $encoded = $this->encode($payload);
 
-        $this->prepare();
-
         // 40 characters, the size of the id column
         $id = 'u'.substr(sha1(json_encode([$queue, $job, $encoded])), 0, 39);
 
-        if (!is_null($this->service('database')->read($this->options['table'], $id))) {
-            return $id;
-        }
-
-        try {
-            return $this->insert($id, $job, $encoded, $delay, $queue);
-        } catch (PDOException $exception) {
-            // another process added it in the meantime
+        return $this->ensured(function () use ($id, $job, $encoded, $delay, $queue) {
             if (!is_null($this->service('database')->read($this->options['table'], $id))) {
                 return $id;
             }
 
-            throw $exception;
-        }
+            try {
+                return $this->insert($id, $job, $encoded, $delay, $queue);
+            } catch (PDOException $exception) {
+                // another process added it in the meantime
+                if (!is_null($this->service('database')->read($this->options['table'], $id))) {
+                    return $id;
+                }
+
+                throw $exception;
+            }
+        });
     }
 
     /**
@@ -295,48 +295,41 @@ $deps['queue'] = new class ($deps) {
         $available = 'failed_at IS NULL AND available_at <= ? AND (reserved_at IS NULL OR reserved_at <= ?)';
         $params = [$now, $now - $this->options['retry_after']];
 
-        // a job that stopped its worker (fatal error, time limit) never reaches the catch of process(): after the last
-        // attempt it's failed here, or it would be taken again forever
-        $custom = array_keys(array_filter($this->handlerOptions, function ($options) {
-            return isset($options['tries']);
-        }));
-        $stalled = 'UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE queue_name = ? AND failed_at IS NULL AND attempts >= ? AND reserved_at IS NOT NULL AND reserved_at <= ?';
-        $stopped = [$now, 'The worker stopped before the job finished.', $queue];
-
-        // jobs with their own tries are checked apart
-        $database->query(
-            sprintf($stalled, $this->table()).($custom ? ' AND job_name NOT IN ('.implode(', ', array_fill(0, count($custom), '?')).')' : ''),
-            array_merge($stopped, [$this->options['tries'], $now - $this->options['retry_after']], $custom)
-        );
-
-        foreach ($custom as $name) {
-            $database->query(
-                sprintf($stalled, $this->table()).' AND job_name = ?',
-                array_merge($stopped, [$this->tries($name), $now - $this->options['retry_after'], $name])
+        while (true) {
+            $rows = $database->query(
+                sprintf('SELECT * FROM %s WHERE queue_name = ? AND %s ORDER BY available_at, id LIMIT 1', $this->table(), $available),
+                array_merge([$queue], $params)
             );
+
+            if (empty($rows)) {
+                return null;
+            }
+
+            $job = $rows[0];
+
+            // a job that stopped its worker (fatal error, time limit) never reaches the catch of process(): after the last
+            // attempt it's failed here, or it would be taken again forever
+            if (!is_null($job['reserved_at']) && (int) $job['attempts'] >= $this->tries($job['job_name'])) {
+                $database->query(
+                    sprintf('UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ? AND reserved_at = ? AND failed_at IS NULL', $this->table()),
+                    [$now, 'The worker stopped before the job finished.', $job['id'], $job['reserved_at']]
+                );
+
+                continue;
+            }
+
+            $token = bin2hex(random_bytes(8));
+
+            $database->query(
+                sprintf('UPDATE %s SET reserved_at = ?, reservation = ?, attempts = attempts + 1 WHERE id = ? AND %s', $this->table(), $available),
+                array_merge([$now, $token, $job['id']], $params)
+            );
+
+            $reserved = $database->read($this->options['table'], $job['id']);
+
+            // another worker took it first
+            return !is_null($reserved) && $reserved['reservation'] === $token ? $reserved : null;
         }
-
-        $rows = $database->query(
-            sprintf('SELECT * FROM %s WHERE queue_name = ? AND %s ORDER BY available_at, id LIMIT 1', $this->table(), $available),
-            array_merge([$queue], $params)
-        );
-
-        if (empty($rows)) {
-            return null;
-        }
-
-        $job = $rows[0];
-        $token = bin2hex(random_bytes(8));
-
-        $database->query(
-            sprintf('UPDATE %s SET reserved_at = ?, reservation = ?, attempts = attempts + 1 WHERE id = ? AND %s', $this->table(), $available),
-            array_merge([$now, $token, $job['id']], $params)
-        );
-
-        $reserved = $database->read($this->options['table'], $job['id']);
-
-        // another worker took it first
-        return !is_null($reserved) && $reserved['reservation'] === $token ? $reserved : null;
     }
 
     /**
@@ -462,6 +455,32 @@ $deps['queue'] = new class ($deps) {
     private function table(): string
     {
         return $this->service('database')->quoteIdentifier($this->options['table']);
+    }
+
+    /**
+     * Run an operation on the table without creating it first: it's created (and the operation repeated)
+     * only when the operation fails, so the requests that add jobs don't run a `CREATE TABLE` each.
+     * Inside a transaction a failure can't be recovered (PostgreSQL), so the table is created before.
+     *
+     * @return mixed
+     */
+    private function ensured(callable $operation)
+    {
+        if (!$this->ready && $this->service('database')->inTransaction()) {
+            $this->prepare();
+        }
+
+        if ($this->ready) {
+            return $operation();
+        }
+
+        try {
+            return $operation();
+        } catch (PDOException $exception) {
+            $this->prepare();
+
+            return $operation();
+        }
     }
 
     /**

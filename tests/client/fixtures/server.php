@@ -16,6 +16,12 @@ if ('/status' === $path) {
     return;
 }
 
+if ('/big' === $path) {
+    echo str_repeat('x', 5000);
+
+    return;
+}
+
 if ('/flaky' === $path) {
     // fails twice, then works
     $file = sys_get_temp_dir().'/crystal-client-flaky-'.getmypid().'-'.preg_replace('/\W/', '', $_GET['id'] ?? '');

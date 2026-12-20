@@ -1913,9 +1913,10 @@ return new class () {
 
                             public function set($key, $value, $ttl = null)
                             {
+                                // the expiration comes first: collect() reads it without unserializing the value
                                 $data = serialize([
-                                    'value' => $value,
                                     'expires' => ($ttl !== null && $ttl > 0) ? time() + $ttl : null,
+                                    'value' => $value,
                                 ]);
 
                                 // written to a temporary file and renamed, so concurrent
@@ -2019,6 +2020,18 @@ return new class () {
                             private function collect()
                             {
                                 foreach (glob($this->dir.DIRECTORY_SEPARATOR.'*.cache') ?: [] as $file) {
+                                    // the files written by this version start with their expiration, only the beginning is read:
+                                    // the others (and the ones not expired yet, that are left alone) are read as usual
+                                    $head = @file_get_contents($file, false, null, 0, 64);
+
+                                    if (is_string($head) && preg_match('/^a:2:\{s:7:"expires";(?:N|i:(\d+));s:5:"value";/', $head, $match)) {
+                                        if (isset($match[1]) && time() > (int) $match[1]) {
+                                            @unlink($file);
+                                        }
+
+                                        continue;
+                                    }
+
                                     $this->load($file);
                                 }
                             }
@@ -3106,6 +3119,7 @@ return new class () {
              * - public_only: true to refuse hosts resolving to private or reserved addresses (loopback, `10.0.0.0/8`,
              *   `192.168.0.0/16`, link-local like the metadata of the clouds, ...), also in redirects, when the URL comes from
              *   a user (SSRF). Needs the `curl` extension, `false` by default
+             * - max_size: maximum size of the body in bytes, a larger response throws RuntimeException, 0 for no limit (default)
              *
              * @param string $method  HTTP method
              * @param string $url     Absolute URL, `http` or `https`
@@ -3118,8 +3132,8 @@ return new class () {
              */
             public function request(string $method, string $url, array $options = [])
             {
-                $options += ['timeout' => 10, 'redirects' => 5, 'retries' => 0, 'retry_delay' => 200, 'curl' => true, 'public_only' => false];
-                $unknown = array_diff(array_keys($options), ['query', 'headers', 'json', 'form', 'body', 'bearer', 'timeout', 'redirects', 'retries', 'retry_delay', 'curl', 'public_only']);
+                $options += ['timeout' => 10, 'redirects' => 5, 'retries' => 0, 'retry_delay' => 200, 'curl' => true, 'public_only' => false, 'max_size' => 0];
+                $unknown = array_diff(array_keys($options), ['query', 'headers', 'json', 'form', 'body', 'bearer', 'timeout', 'redirects', 'retries', 'retry_delay', 'curl', 'public_only', 'max_size']);
 
                 if ($unknown) {
                     throw new InvalidArgumentException('Unknown option: '.implode(', ', $unknown));
@@ -3171,8 +3185,8 @@ return new class () {
                 for ($attempt = 1; ; $attempt++) {
                     try {
                         $response = $options['public_only']
-                            ? $this->sendToPublicHosts($method, $url, $lines, $body, max(1, (int) $options['timeout']), max(0, (int) $options['redirects']))
-                            : $this->send($method, $url, $lines, $body, max(1, (int) $options['timeout']), max(0, (int) $options['redirects']), (bool) $options['curl']);
+                            ? $this->sendToPublicHosts($method, $url, $lines, $body, max(1, (int) $options['timeout']), max(0, (int) $options['redirects']), null, max(0, (int) $options['max_size']))
+                            : $this->send($method, $url, $lines, $body, max(1, (int) $options['timeout']), max(0, (int) $options['redirects']), (bool) $options['curl'], [], max(0, (int) $options['max_size']));
                     } catch (RuntimeException $e) {
                         if ($attempt >= $attempts) {
                             throw $e;
@@ -3220,8 +3234,9 @@ return new class () {
              *
              * @param string[] $lines   Header lines
              * @param string[] $resolve Entries `host:port:address` of curl: the connection goes to that address
+             * @param int      $maxSize Maximum size of the body in bytes, 0 for no limit
              */
-            private function send(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, bool $useCurl, array $resolve = [])
+            private function send(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, bool $useCurl, array $resolve = [], int $maxSize = 0)
             {
                 $raw = [];
 
@@ -3229,7 +3244,7 @@ return new class () {
                     $curl = curl_init($url);
                     curl_setopt_array($curl, [
                         CURLOPT_CUSTOMREQUEST => $method,
-                        CURLOPT_RETURNTRANSFER => true,
+                        CURLOPT_RETURNTRANSFER => 0 === $maxSize,
                         CURLOPT_HTTPHEADER => $lines,
                         CURLOPT_USERAGENT => 'crystal',
                         CURLOPT_TIMEOUT => $timeout,
@@ -3254,10 +3269,29 @@ return new class () {
                         curl_setopt($curl, CURLOPT_RESOLVE, $resolve);
                     }
 
+                    $received = '';
+
+                    if ($maxSize > 0) {
+                        // the transfer is aborted when the body passes the limit
+                        curl_setopt($curl, CURLOPT_WRITEFUNCTION, function ($curl, $chunk) use (&$received, $maxSize) {
+                            $received .= $chunk;
+
+                            return strlen($received) > $maxSize ? -1 : strlen($chunk);
+                        });
+                    }
+
                     $content = curl_exec($curl);
+
+                    if ($maxSize > 0 && strlen($received) > $maxSize) {
+                        throw new RuntimeException('Request failed: the response is larger than '.$maxSize.' bytes.');
+                    }
 
                     if (false === $content) {
                         throw new RuntimeException('Request failed: '.curl_error($curl));
+                    }
+
+                    if ($maxSize > 0) {
+                        $content = $received;
                     }
 
                     return $this->response((int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE), $raw, (string) $content);
@@ -3286,7 +3320,13 @@ return new class () {
                     throw new RuntimeException('Request failed: '.($error['message'] ?? 'unknown error'));
                 }
 
-                $content = stream_get_contents($stream);
+                $content = stream_get_contents($stream, $maxSize > 0 ? $maxSize + 1 : -1);
+
+                if ($maxSize > 0 && strlen((string) $content) > $maxSize) {
+                    fclose($stream);
+
+                    throw new RuntimeException('Request failed: the response is larger than '.$maxSize.' bytes.');
+                }
                 $received = (array) (stream_get_meta_data($stream)['wrapper_data'] ?? []);
                 fclose($stream);
 
@@ -3297,12 +3337,12 @@ return new class () {
              * Perform a request following the redirects one by one: every host must resolve to public addresses only.
              *
              * The connection goes to the address that was checked (`CURLOPT_RESOLVE`), so the name can't resolve to another one
-             * when curl connects. The `Authorization` header isn't sent to another host.
+             * when curl connects. The `Authorization`, `Proxy-Authorization` and `Cookie` headers aren't sent to another host.
              *
              * @param string[]      $lines Header lines
              * @param callable|null $send  Replaces `send()`, to test the redirects without a network
              */
-            private function sendToPublicHosts(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, $send = null)
+            private function sendToPublicHosts(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, $send = null, int $maxSize = 0)
             {
                 if (!function_exists('curl_init')) {
                     throw new RuntimeException('The public_only option needs the curl extension.');
@@ -3313,7 +3353,7 @@ return new class () {
                     $host = trim((string) ($parts['host'] ?? ''), '[]');
                     $port = $parts['port'] ?? ('https' === strtolower($parts['scheme']) ? 443 : 80);
 
-                    $response = call_user_func($send ?? [$this, 'send'], $method, $url, $lines, $body, $timeout, 0, true, [$host.':'.$port.':'.$this->publicAddress($host)]);
+                    $response = call_user_func($send ?? [$this, 'send'], $method, $url, $lines, $body, $timeout, 0, true, [$host.':'.$port.':'.$this->publicAddress($host)], $maxSize);
                     $step = $this->followRedirect($response, $url, $method, $body, $lines, $hop >= $redirects);
 
                     if (is_null($step)) {
@@ -3352,7 +3392,7 @@ return new class () {
                 // the credentials stay with the host that was asked for
                 if (strtolower((string) parse_url($next, PHP_URL_HOST)) !== strtolower((string) parse_url($url, PHP_URL_HOST))) {
                     $lines = array_values(array_filter($lines, function ($line) {
-                        return 0 !== stripos($line, 'Authorization:');
+                        return !preg_match('/^(Authorization|Proxy-Authorization|Cookie):/i', $line);
                     }));
                 }
 
@@ -8839,12 +8879,12 @@ return new class () {
             {
                 $encoded = $this->encode($payload);
 
-                $this->prepare();
-
                 $now = time();
                 $id = sprintf('%010d%06d%s', $now, (int) (fmod(microtime(true), 1) * 1000000), bin2hex(random_bytes(3)));
 
-                return $this->insert($id, $job, $encoded, $delay, $queue);
+                return $this->ensured(function () use ($id, $job, $encoded, $delay, $queue) {
+                    return $this->insert($id, $job, $encoded, $delay, $queue);
+                });
             }
 
             /**
@@ -8857,25 +8897,25 @@ return new class () {
             {
                 $encoded = $this->encode($payload);
 
-                $this->prepare();
-
                 // 40 characters, the size of the id column
                 $id = 'u'.substr(sha1(json_encode([$queue, $job, $encoded])), 0, 39);
 
-                if (!is_null($this->service('database')->read($this->options['table'], $id))) {
-                    return $id;
-                }
-
-                try {
-                    return $this->insert($id, $job, $encoded, $delay, $queue);
-                } catch (PDOException $exception) {
-                    // another process added it in the meantime
+                return $this->ensured(function () use ($id, $job, $encoded, $delay, $queue) {
                     if (!is_null($this->service('database')->read($this->options['table'], $id))) {
                         return $id;
                     }
 
-                    throw $exception;
-                }
+                    try {
+                        return $this->insert($id, $job, $encoded, $delay, $queue);
+                    } catch (PDOException $exception) {
+                        // another process added it in the meantime
+                        if (!is_null($this->service('database')->read($this->options['table'], $id))) {
+                            return $id;
+                        }
+
+                        throw $exception;
+                    }
+                });
             }
 
             /**
@@ -9018,48 +9058,41 @@ return new class () {
                 $available = 'failed_at IS NULL AND available_at <= ? AND (reserved_at IS NULL OR reserved_at <= ?)';
                 $params = [$now, $now - $this->options['retry_after']];
 
-                // a job that stopped its worker (fatal error, time limit) never reaches the catch of process(): after the last
-                // attempt it's failed here, or it would be taken again forever
-                $custom = array_keys(array_filter($this->handlerOptions, function ($options) {
-                    return isset($options['tries']);
-                }));
-                $stalled = 'UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE queue_name = ? AND failed_at IS NULL AND attempts >= ? AND reserved_at IS NOT NULL AND reserved_at <= ?';
-                $stopped = [$now, 'The worker stopped before the job finished.', $queue];
-
-                // jobs with their own tries are checked apart
-                $database->query(
-                    sprintf($stalled, $this->table()).($custom ? ' AND job_name NOT IN ('.implode(', ', array_fill(0, count($custom), '?')).')' : ''),
-                    array_merge($stopped, [$this->options['tries'], $now - $this->options['retry_after']], $custom)
-                );
-
-                foreach ($custom as $name) {
-                    $database->query(
-                        sprintf($stalled, $this->table()).' AND job_name = ?',
-                        array_merge($stopped, [$this->tries($name), $now - $this->options['retry_after'], $name])
+                while (true) {
+                    $rows = $database->query(
+                        sprintf('SELECT * FROM %s WHERE queue_name = ? AND %s ORDER BY available_at, id LIMIT 1', $this->table(), $available),
+                        array_merge([$queue], $params)
                     );
+
+                    if (empty($rows)) {
+                        return null;
+                    }
+
+                    $job = $rows[0];
+
+                    // a job that stopped its worker (fatal error, time limit) never reaches the catch of process(): after the last
+                    // attempt it's failed here, or it would be taken again forever
+                    if (!is_null($job['reserved_at']) && (int) $job['attempts'] >= $this->tries($job['job_name'])) {
+                        $database->query(
+                            sprintf('UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ? AND reserved_at = ? AND failed_at IS NULL', $this->table()),
+                            [$now, 'The worker stopped before the job finished.', $job['id'], $job['reserved_at']]
+                        );
+
+                        continue;
+                    }
+
+                    $token = bin2hex(random_bytes(8));
+
+                    $database->query(
+                        sprintf('UPDATE %s SET reserved_at = ?, reservation = ?, attempts = attempts + 1 WHERE id = ? AND %s', $this->table(), $available),
+                        array_merge([$now, $token, $job['id']], $params)
+                    );
+
+                    $reserved = $database->read($this->options['table'], $job['id']);
+
+                    // another worker took it first
+                    return !is_null($reserved) && $reserved['reservation'] === $token ? $reserved : null;
                 }
-
-                $rows = $database->query(
-                    sprintf('SELECT * FROM %s WHERE queue_name = ? AND %s ORDER BY available_at, id LIMIT 1', $this->table(), $available),
-                    array_merge([$queue], $params)
-                );
-
-                if (empty($rows)) {
-                    return null;
-                }
-
-                $job = $rows[0];
-                $token = bin2hex(random_bytes(8));
-
-                $database->query(
-                    sprintf('UPDATE %s SET reserved_at = ?, reservation = ?, attempts = attempts + 1 WHERE id = ? AND %s', $this->table(), $available),
-                    array_merge([$now, $token, $job['id']], $params)
-                );
-
-                $reserved = $database->read($this->options['table'], $job['id']);
-
-                // another worker took it first
-                return !is_null($reserved) && $reserved['reservation'] === $token ? $reserved : null;
             }
 
             /**
@@ -9185,6 +9218,32 @@ return new class () {
             private function table(): string
             {
                 return $this->service('database')->quoteIdentifier($this->options['table']);
+            }
+
+            /**
+             * Run an operation on the table without creating it first: it's created (and the operation repeated)
+             * only when the operation fails, so the requests that add jobs don't run a `CREATE TABLE` each.
+             * Inside a transaction a failure can't be recovered (PostgreSQL), so the table is created before.
+             *
+             * @return mixed
+             */
+            private function ensured(callable $operation)
+            {
+                if (!$this->ready && $this->service('database')->inTransaction()) {
+                    $this->prepare();
+                }
+
+                if ($this->ready) {
+                    return $operation();
+                }
+
+                try {
+                    return $operation();
+                } catch (PDOException $exception) {
+                    $this->prepare();
+
+                    return $operation();
+                }
             }
 
             /**

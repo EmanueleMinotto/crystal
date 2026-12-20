@@ -307,9 +307,10 @@ $deps['cache'] = new class ($deps) {
 
                     public function set($key, $value, $ttl = null)
                     {
+                        // the expiration comes first: collect() reads it without unserializing the value
                         $data = serialize([
-                            'value' => $value,
                             'expires' => ($ttl !== null && $ttl > 0) ? time() + $ttl : null,
+                            'value' => $value,
                         ]);
 
                         // written to a temporary file and renamed, so concurrent
@@ -413,6 +414,18 @@ $deps['cache'] = new class ($deps) {
                     private function collect()
                     {
                         foreach (glob($this->dir.DIRECTORY_SEPARATOR.'*.cache') ?: [] as $file) {
+                            // the files written by this version start with their expiration, only the beginning is read:
+                            // the others (and the ones not expired yet, that are left alone) are read as usual
+                            $head = @file_get_contents($file, false, null, 0, 64);
+
+                            if (is_string($head) && preg_match('/^a:2:\{s:7:"expires";(?:N|i:(\d+));s:5:"value";/', $head, $match)) {
+                                if (isset($match[1]) && time() > (int) $match[1]) {
+                                    @unlink($file);
+                                }
+
+                                continue;
+                            }
+
                             $this->load($file);
                         }
                     }

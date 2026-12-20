@@ -67,6 +67,15 @@ $mf(function () use ($mf) {
         echo $client->get($base.'/flaky?id='.var_export($curl, true), $o())->status(), ' ';
         echo $client->get($base.'/flaky?id='.var_export($curl, true), $o(['retries' => 2, 'retry_delay' => 1]))->status(), "\n";
 
+        // the size of the response can be limited
+        echo strlen($client->get($base.'/big', $o(['max_size' => 5000]))->body()), ' ';
+
+        try {
+            $client->get($base.'/big', $o(['max_size' => 4999]));
+        } catch (RuntimeException $e) {
+            echo $e->getMessage(), "\n";
+        }
+
         // unreachable servers
         try {
             $client->get('http://127.0.0.1:1', $o(['timeout' => 2]));
@@ -107,6 +116,7 @@ raw DELETE
 /echo?redirected=1
 302
 503 200
+5000 Request failed: the response is larger than 4999 bytes.
 RuntimeException
 200 true yes GET /echo?a=1&b=x+y hi Bearer tok
 POST application/json {"name":"Zo\u00eb"}
@@ -117,6 +127,7 @@ raw DELETE
 /echo?redirected=1
 302
 503 200
+5000 Request failed: the response is larger than 4999 bytes.
 RuntimeException
 InvalidArgumentException
 InvalidArgumentException
