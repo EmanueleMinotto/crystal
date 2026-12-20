@@ -17,7 +17,19 @@
  * @see https://www.php.net/manual/en/book.memcached.php
  * @see https://github.com/phpredis/phpredis
  */
-$deps['cache'] = new class () {
+$deps['cache'] = new class ($deps) {
+    /**
+     * Dynamic set of dependencies, used to retrieve the listener service.
+     *
+     * @var array
+     */
+    private $deps;
+
+    public function __construct(array &$deps = [])
+    {
+        $this->deps = &$deps;
+    }
+
     /**
      * Active driver instance.
      *
@@ -971,7 +983,23 @@ $deps['cache'] = new class () {
             throw new \InvalidArgumentException("Invalid key: $key");
         }
 
-        return static::resolveDriver()->get($this->namespace.$key, $default);
+        if (!$this->listening('cache:hit') && !$this->listening('cache:miss')) {
+            return static::resolveDriver()->get($this->namespace.$key, $default);
+        }
+
+        // a default that can't be cached tells a missing key from a cached value equal to the default
+        $missing = new \stdClass();
+        $value = static::resolveDriver()->get($this->namespace.$key, $missing);
+
+        if ($value === $missing) {
+            $this->emit('cache:miss', ['key' => $this->namespace.$key]);
+
+            return $default;
+        }
+
+        $this->emit('cache:hit', ['key' => $this->namespace.$key]);
+
+        return $value;
     }
 
     /**
@@ -1017,7 +1045,11 @@ $deps['cache'] = new class () {
             throw new \InvalidArgumentException("Invalid key: $key");
         }
 
-        return static::resolveDriver()->set($this->namespace.$key, $value, $ttl);
+        $done = static::resolveDriver()->set($this->namespace.$key, $value, $ttl);
+
+        $this->emit('cache:written', ['key' => $this->namespace.$key, 'ttl' => $ttl, 'success' => (bool) $done]);
+
+        return $done;
     }
 
     /**
@@ -1033,7 +1065,11 @@ $deps['cache'] = new class () {
             throw new \InvalidArgumentException("Invalid key: $key");
         }
 
-        return static::resolveDriver()->delete($this->namespace.$key);
+        $done = static::resolveDriver()->delete($this->namespace.$key);
+
+        $this->emit('cache:deleted', ['key' => $this->namespace.$key]);
+
+        return $done;
     }
 
     /**
@@ -1082,15 +1118,15 @@ $deps['cache'] = new class () {
     {
         $driver = static::resolveDriver();
 
-        if ($this->namespace === '') {
-            return $driver->clear();
-        }
-
-        if (!method_exists($driver, 'clearPrefix')) {
+        if ($this->namespace !== '' && !method_exists($driver, 'clearPrefix')) {
             throw new \RuntimeException('The cache driver does not support clearing a namespace');
         }
 
-        return $driver->clearPrefix($this->namespace);
+        $done = $this->namespace === '' ? $driver->clear() : $driver->clearPrefix($this->namespace);
+
+        $this->emit('cache:cleared', ['namespace' => $this->namespace]);
+
+        return $done;
     }
 
     /**
@@ -1199,5 +1235,27 @@ $deps['cache'] = new class () {
     private static function isValidKey($key)
     {
         return is_string($key) && $key !== '' && preg_match('/^[A-Za-z0-9_.-]+$/', $key);
+    }
+
+    /**
+     * Whether an event of the service has listeners.
+     */
+    private function listening(string $name): bool
+    {
+        $listener = $this->deps['listener'] ?? null;
+
+        return is_object($listener) && method_exists($listener, 'listening') && $listener->listening($name);
+    }
+
+    /**
+     * Dispatch an event of the service, when the listener service can do it.
+     */
+    private function emit(string $name, array $data = [])
+    {
+        $listener = $this->deps['listener'] ?? null;
+
+        if (is_object($listener) && method_exists($listener, 'emit')) {
+            $listener->emit($name, $data);
+        }
     }
 };

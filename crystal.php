@@ -1618,7 +1618,19 @@ return new class () {
          * @see https://www.php.net/manual/en/book.memcached.php
          * @see https://github.com/phpredis/phpredis
          */
-        $deps['cache'] = new class () {
+        $deps['cache'] = new class ($deps) {
+            /**
+             * Dynamic set of dependencies, used to retrieve the listener service.
+             *
+             * @var array
+             */
+            private $deps;
+
+            public function __construct(array &$deps = [])
+            {
+                $this->deps = &$deps;
+            }
+
             /**
              * Active driver instance.
              *
@@ -2572,7 +2584,23 @@ return new class () {
                     throw new \InvalidArgumentException("Invalid key: $key");
                 }
 
-                return static::resolveDriver()->get($this->namespace.$key, $default);
+                if (!$this->listening('cache:hit') && !$this->listening('cache:miss')) {
+                    return static::resolveDriver()->get($this->namespace.$key, $default);
+                }
+
+                // a default that can't be cached tells a missing key from a cached value equal to the default
+                $missing = new \stdClass();
+                $value = static::resolveDriver()->get($this->namespace.$key, $missing);
+
+                if ($value === $missing) {
+                    $this->emit('cache:miss', ['key' => $this->namespace.$key]);
+
+                    return $default;
+                }
+
+                $this->emit('cache:hit', ['key' => $this->namespace.$key]);
+
+                return $value;
             }
 
             /**
@@ -2618,7 +2646,11 @@ return new class () {
                     throw new \InvalidArgumentException("Invalid key: $key");
                 }
 
-                return static::resolveDriver()->set($this->namespace.$key, $value, $ttl);
+                $done = static::resolveDriver()->set($this->namespace.$key, $value, $ttl);
+
+                $this->emit('cache:written', ['key' => $this->namespace.$key, 'ttl' => $ttl, 'success' => (bool) $done]);
+
+                return $done;
             }
 
             /**
@@ -2634,7 +2666,11 @@ return new class () {
                     throw new \InvalidArgumentException("Invalid key: $key");
                 }
 
-                return static::resolveDriver()->delete($this->namespace.$key);
+                $done = static::resolveDriver()->delete($this->namespace.$key);
+
+                $this->emit('cache:deleted', ['key' => $this->namespace.$key]);
+
+                return $done;
             }
 
             /**
@@ -2683,15 +2719,15 @@ return new class () {
             {
                 $driver = static::resolveDriver();
 
-                if ($this->namespace === '') {
-                    return $driver->clear();
-                }
-
-                if (!method_exists($driver, 'clearPrefix')) {
+                if ($this->namespace !== '' && !method_exists($driver, 'clearPrefix')) {
                     throw new \RuntimeException('The cache driver does not support clearing a namespace');
                 }
 
-                return $driver->clearPrefix($this->namespace);
+                $done = $this->namespace === '' ? $driver->clear() : $driver->clearPrefix($this->namespace);
+
+                $this->emit('cache:cleared', ['namespace' => $this->namespace]);
+
+                return $done;
             }
 
             /**
@@ -2800,6 +2836,28 @@ return new class () {
             private static function isValidKey($key)
             {
                 return is_string($key) && $key !== '' && preg_match('/^[A-Za-z0-9_.-]+$/', $key);
+            }
+
+            /**
+             * Whether an event of the service has listeners.
+             */
+            private function listening(string $name): bool
+            {
+                $listener = $this->deps['listener'] ?? null;
+
+                return is_object($listener) && method_exists($listener, 'listening') && $listener->listening($name);
+            }
+
+            /**
+             * Dispatch an event of the service, when the listener service can do it.
+             */
+            private function emit(string $name, array $data = [])
+            {
+                $listener = $this->deps['listener'] ?? null;
+
+                if (is_object($listener) && method_exists($listener, 'emit')) {
+                    $listener->emit($name, $data);
+                }
             }
         };
 
@@ -7232,10 +7290,14 @@ return new class () {
              * Dispatch an event made of a name and a payload, the values of the payload are its public properties
              * (`$event->user`), the name is `$event->name`. Used by the built-in services, see the wiki.
              *
-             * @return object The event
+             * @return object|null The event, null when nobody listens to it
              */
             public function emit(string $name, array $data = [])
             {
+                if (empty($this->listeners[$name])) {
+                    return null;
+                }
+
                 $event = new class ($name) extends stdClass {
                     public $name;
 
@@ -7255,6 +7317,14 @@ return new class () {
                 }
 
                 return $this->dispatch($event);
+            }
+
+            /**
+             * Whether an event has listeners.
+             */
+            public function listening(string $eventName): bool
+            {
+                return !empty($this->listeners[$eventName]);
             }
 
             public function on(string $eventName, callable $callback)
@@ -13620,7 +13690,15 @@ return new class () {
          *
          * @return void
          */
-        $finalize = function () use (&$finalize, &$routing, &$deps, &$responded) {
+        $emit = function (string $name, array $data) use (&$deps) {
+            $listener = $deps['listener'] ?? null;
+
+            if (is_object($listener) && method_exists($listener, 'emit')) {
+                $listener->emit($name, $data);
+            }
+        };
+
+        $finalize = function () use (&$finalize, &$routing, &$deps, &$responded, $emit) {
             if ($routing['pending'] > 0) {
                 // routes with a priority are matched later
                 return register_shutdown_function($finalize);
@@ -13651,6 +13729,12 @@ return new class () {
                 return;
             }
 
+            $emit('router:notfound', [
+                'method' => $_SERVER['REQUEST_METHOD'],
+                'path' => parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH),
+                'allowed' => array_values(array_unique($routing['methods'])),
+            ]);
+
             if (
                 !is_object($errors) ||
                 !method_exists($errors, 'isEnabled') ||
@@ -13674,7 +13758,7 @@ return new class () {
          *
          * @return void
          */
-        $deploy = function ($regex, $cb, $method = 'GET', $priority = 0) use (&$deploy, &$matches, &$routing, $base, $dispatch, $finalize) {
+        $deploy = function ($regex, $cb, $method = 'GET', $priority = 0) use (&$deploy, &$matches, &$routing, $base, $dispatch, $finalize, $emit) {
             // Checking well formed call
             assert(is_string($regex));
             assert(is_callable($cb));
@@ -13711,6 +13795,12 @@ return new class () {
                 }
 
                 $routing['matched'] = true;
+
+                $emit('router:matched', [
+                    'method' => $_SERVER['REQUEST_METHOD'],
+                    'path' => parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH),
+                    'regex' => $regex,
+                ]);
 
                 // Named subpatterns are allowed
                 // http://it2.php.net/manual/en/regexp.reference.subpatterns.php
