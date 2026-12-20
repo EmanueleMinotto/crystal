@@ -4543,6 +4543,61 @@ return new class () {
             }
 
             /**
+             * Create a row, or update the existing one with the same values in the `$uniqueBy` columns (they need
+             * a unique index): `upsert('counters', ['name' => 'visits', 'total' => 1], ['name'], ['total'])`.
+             *
+             * @param string[]      $uniqueBy Columns of the unique index
+             * @param string[]|null $update   Columns changed when the row exists, all but the unique ones when null,
+             *                                none when empty (the existing row is left as it is)
+             *
+             * @throws LogicException For databases other than MySQL, MariaDB, PostgreSQL and SQLite
+             */
+            public function upsert(string $table, array $values, array $uniqueBy, $update = null)
+            {
+                if (empty($values) || empty($uniqueBy)) {
+                    throw new InvalidArgumentException('Values and unique columns are required.');
+                }
+
+                $update = is_null($update) ? array_values(array_diff(array_keys($values), $uniqueBy)) : $update;
+                $quote = [$this, 'quoteIdentifier'];
+                $sql = sprintf(
+                    'INSERT INTO %s (%s) VALUES (%s)',
+                    $this->quoteIdentifier($table),
+                    implode(', ', array_map($quote, array_keys($values))),
+                    implode(', ', array_fill(0, count($values), '?'))
+                );
+
+                switch ($this->driver()) {
+                    case 'mysql':
+                        // without columns to change the first unique one is set to itself: nothing changes
+                        $set = $update
+                            ? array_map(function ($column) {
+                                return $this->quoteIdentifier($column).' = VALUES('.$this->quoteIdentifier($column).')';
+                            }, $update)
+                            : [$this->quoteIdentifier($uniqueBy[0]).' = '.$this->quoteIdentifier($uniqueBy[0])];
+                        $sql .= ' ON DUPLICATE KEY UPDATE '.implode(', ', $set);
+
+                        break;
+
+                    case 'sqlite':
+                    case 'pgsql':
+                        $sql .= ' ON CONFLICT ('.implode(', ', array_map($quote, $uniqueBy)).') ';
+                        $sql .= $update
+                            ? 'DO UPDATE SET '.implode(', ', array_map(function ($column) {
+                                return $this->quoteIdentifier($column).' = excluded.'.$this->quoteIdentifier($column);
+                            }, $update))
+                            : 'DO NOTHING';
+
+                        break;
+
+                    default:
+                        throw new LogicException('upsert() supports MySQL, MariaDB, PostgreSQL and SQLite.');
+                }
+
+                $this->query($sql, array_values($values));
+            }
+
+            /**
              * Retrieve a single record.
              */
             public function read(string $table, $where, $key = 'id')
@@ -4628,6 +4683,16 @@ return new class () {
              * - `select($columns)`, `orderBy($column, $direction)`, `limit($limit)`, `offset($offset)` (needs a limit)
              * - `get()` (rows), `first()` (a row or null), `value($column)`, `pluck($column)`, `count()`, `exists()`
              * - `update($values)` and `delete()` return the number of rows, they need a condition
+             * - `join($table, $first, $operator, $second)`, `leftJoin(...)`: join another table, name the columns
+             *   with the table (`posts.user_id`) and select them, `select(['users.name', 'posts.title'])`;
+             *   updating and deleting with a join isn't supported
+             * - `groupBy($columns)`, `having($column, $operator, $value)`, `havingRaw($sql, $params)`
+             * - `sum($column)`, `avg($column)`, `min($column)`, `max($column)`: a number, null when there are no rows
+             * - `chunk($size, $callback)`: the rows in groups, the callback can return false to stop
+             * - `softDeletes($column)`: `delete()` sets the column to the current time instead of deleting the rows
+             *   and the trashed rows are left out, see `withTrashed()`, `onlyTrashed()`, `restore()` and `forceDelete()`
+             * - `hasMany($name, $table, $foreignKey)`, `hasOne(...)`, `belongsTo(...)`: load the related rows of `get()` and
+             *   `first()` with a single query for all of them, instead of one for each row
              *
              * @return object
              */
@@ -4648,6 +4713,14 @@ return new class () {
                     private $conditions = [];
                     private $params = [];
                     private $orders = [];
+                    private $joins = [];
+                    private $groups = [];
+                    private $having = [];
+                    private $havingParams = [];
+                    private $relations = [];
+                    private $softDeletes;
+                    private $softDeletesColumn;
+                    private $trashed = 'without';
                     private $limit;
                     private $offset;
 
@@ -4725,6 +4798,67 @@ return new class () {
                         return $this;
                     }
 
+                    /**
+                     * Join another table: `join('posts', 'users.id', '=', 'posts.user_id')`.
+                     */
+                    public function join(string $table, string $first, string $operator, string $second)
+                    {
+                        return $this->addJoin('INNER', $table, $first, $operator, $second);
+                    }
+
+                    public function leftJoin(string $table, string $first, string $operator, string $second)
+                    {
+                        return $this->addJoin('LEFT', $table, $first, $operator, $second);
+                    }
+
+                    /**
+                     * @param string|string[] $columns
+                     */
+                    public function groupBy($columns)
+                    {
+                        foreach ((array) $columns as $column) {
+                            $this->groups[] = $this->quote($column);
+                        }
+
+                        return $this;
+                    }
+
+                    /**
+                     * A condition on a column or an aggregate (`COUNT(*)` isn't a name: use `havingRaw()`).
+                     *
+                     * @param mixed $operator Operator, or the value when there are two arguments
+                     * @param mixed $value
+                     */
+                    public function having(string $column, $operator = null, $value = null)
+                    {
+                        if (2 === func_num_args()) {
+                            $value = $operator;
+                            $operator = '=';
+                        }
+
+                        $operator = strtoupper(trim((string) $operator));
+
+                        if (!in_array($operator, self::$operators, true) || !is_scalar($value)) {
+                            throw new InvalidArgumentException('Invalid operator or value for the "'.$column.'" condition.');
+                        }
+
+                        $this->having[] = $this->quote($column).' '.$operator.' ?';
+                        $this->havingParams[] = $value;
+
+                        return $this;
+                    }
+
+                    /**
+                     * @param array $params Values of the `?` placeholders
+                     */
+                    public function havingRaw(string $sql, array $params = [])
+                    {
+                        $this->having[] = '('.$sql.')';
+                        $this->havingParams = array_merge($this->havingParams, array_values($params));
+
+                        return $this;
+                    }
+
                     public function orderBy(string $column, string $direction = 'asc')
                     {
                         $direction = strtoupper($direction);
@@ -4757,7 +4891,7 @@ return new class () {
                      */
                     public function get(): array
                     {
-                        return $this->fetch(implode(', ', $this->columns));
+                        return $this->load($this->rows());
                     }
 
                     /**
@@ -4767,9 +4901,7 @@ return new class () {
                      */
                     public function first()
                     {
-                        $limit = $this->limit;
-                        $rows = $this->limit(1)->get();
-                        $this->limit = $limit;
+                        $rows = $this->load($this->firstRows());
 
                         return $rows[0] ?? null;
                     }
@@ -4781,9 +4913,9 @@ return new class () {
                      */
                     public function value(string $column)
                     {
-                        $row = $this->select($column)->first();
+                        $rows = $this->select($column)->firstRows();
 
-                        return is_null($row) ? null : array_first($row);
+                        return empty($rows) ? null : array_first($rows[0]);
                     }
 
                     /**
@@ -4792,14 +4924,178 @@ return new class () {
                     public function pluck(string $column): array
                     {
                         // the rows are named after the column, without the table
-                        return array_column($this->select($column)->get(), substr(strrchr('.'.$column, '.'), 1));
+                        return array_column($this->select($column)->rows(), substr(strrchr('.'.$column, '.'), 1));
                     }
 
                     public function count(): int
                     {
-                        $rows = $this->fetch('COUNT(*) AS aggregate', false);
+                        return (int) $this->aggregate('COUNT(*)');
+                    }
 
-                        return (int) $rows[0]['aggregate'];
+                    /**
+                     * @return int|float|null
+                     */
+                    public function sum(string $column)
+                    {
+                        return $this->aggregate('SUM('.$this->quote($column).')');
+                    }
+
+                    /**
+                     * @return int|float|null
+                     */
+                    public function avg(string $column)
+                    {
+                        return $this->aggregate('AVG('.$this->quote($column).')');
+                    }
+
+                    /**
+                     * @return int|float|string|null
+                     */
+                    public function min(string $column)
+                    {
+                        return $this->aggregate('MIN('.$this->quote($column).')');
+                    }
+
+                    /**
+                     * @return int|float|string|null
+                     */
+                    public function max(string $column)
+                    {
+                        return $this->aggregate('MAX('.$this->quote($column).')');
+                    }
+
+                    /**
+                     * Process the rows in groups of `$size`, ordered like the query (add an `orderBy()` on a
+                     * unique column to get a stable order). The callback receives the rows and the number of the group,
+                     * returning false it stops. Changing the rows that the conditions select may skip some of them.
+                     *
+                     * @return bool False when the callback stopped it
+                     */
+                    public function chunk(int $size, callable $callback): bool
+                    {
+                        if ($size < 1) {
+                            throw new InvalidArgumentException('The size of the groups must be at least 1.');
+                        }
+
+                        for ($page = 1; ; ++$page) {
+                            $copy = clone $this;
+                            $copy->limit = $size;
+                            $copy->offset = ($page - 1) * $size;
+                            $rows = $copy->get();
+
+                            if (empty($rows)) {
+                                return true;
+                            }
+
+                            if (false === call_user_func($callback, $rows, $page)) {
+                                return false;
+                            }
+
+                            if (count($rows) < $size) {
+                                return true;
+                            }
+                        }
+                    }
+
+                    /**
+                     * Delete the rows with `delete()` as a mark: they're left out of the queries
+                     * (and `delete()` can't be undone only if `forceDelete()` is used).
+                     *
+                     * @param string $column Column with the time of the deletion, null when not deleted
+                     */
+                    public function softDeletes(string $column = 'deleted_at')
+                    {
+                        $this->softDeletes = $this->quote($column);
+                        // qualified with the table: joined tables can have the same column
+                        $this->softDeletesColumn = $this->quote(false === strpos($column, '.') ? $this->table.'.'.$column : $column);
+                        $this->trashed = 'without';
+
+                        return $this;
+                    }
+
+                    public function withTrashed()
+                    {
+                        $this->trashed = 'with';
+
+                        return $this;
+                    }
+
+                    public function onlyTrashed()
+                    {
+                        $this->trashed = 'only';
+
+                        return $this;
+                    }
+
+                    /**
+                     * Delete the rows for good, trashed or not.
+                     */
+                    public function forceDelete(): int
+                    {
+                        $this->requireConditions();
+                        $this->noJoins();
+
+                        $copy = clone $this;
+                        $copy->trashed = 'with';
+
+                        return call_user_func(
+                            $this->run,
+                            'DELETE FROM '.$this->quote($this->table).$copy->clause(),
+                            $this->params,
+                            false
+                        );
+                    }
+
+                    /**
+                     * Bring the trashed rows back.
+                     */
+                    public function restore(): int
+                    {
+                        $this->requireSoftDeletes();
+                        $this->requireConditions();
+                        $this->noJoins();
+
+                        $copy = clone $this;
+                        $copy->trashed = 'only';
+
+                        return call_user_func(
+                            $this->run,
+                            'UPDATE '.$this->quote($this->table).' SET '.$this->softDeletes.' = NULL'.$copy->clause(),
+                            $this->params,
+                            false
+                        );
+                    }
+
+                    /**
+                     * Load the rows of another table with the ones of `get()` and `first()`, in the field `$name`:
+                     * a list for `hasMany()` (rows of `$table` with the `$foreignKey` equal to the `$localKey` of the row),
+                     * a row or null for `hasOne()` and for `belongsTo()` (the row of `$table` with the key `$ownerKey`
+                     * equal to the `$foreignKey` of the row).
+                     *
+                     * The callback receives the query of the related rows, to filter or sort them or to load
+                     * their relations: it must keep the key column in the selected ones.
+                     *
+                     * @param callable|null $callback
+                     */
+                    public function hasMany(string $name, string $table, string $foreignKey, string $localKey = 'id', $callback = null)
+                    {
+                        return $this->relation($name, 'many', $table, $foreignKey, $localKey, $callback);
+                    }
+
+                    /**
+                     * @param callable|null $callback
+                     */
+                    public function hasOne(string $name, string $table, string $foreignKey, string $localKey = 'id', $callback = null)
+                    {
+                        return $this->relation($name, 'one', $table, $foreignKey, $localKey, $callback);
+                    }
+
+                    /**
+                     * @param callable|null $callback
+                     */
+                    public function belongsTo(string $name, string $table, string $foreignKey, string $ownerKey = 'id', $callback = null)
+                    {
+                        return $this->relation($name, 'owner', $table, $ownerKey, $foreignKey, $callback);
                     }
 
                     public function exists(): bool
@@ -4819,6 +5115,7 @@ return new class () {
                         }
 
                         $this->requireConditions();
+                        $this->noJoins();
 
                         $set = implode(', ', array_map(function ($column) {
                             return $this->quote($column).' = ?';
@@ -4840,6 +5137,16 @@ return new class () {
                     public function delete(): int
                     {
                         $this->requireConditions();
+                        $this->noJoins();
+
+                        if (!is_null($this->softDeletes)) {
+                            return call_user_func(
+                                $this->run,
+                                'UPDATE '.$this->quote($this->table).' SET '.$this->softDeletes.' = ?'.$this->clause(),
+                                array_merge([date('Y-m-d H:i:s')], $this->params),
+                                false
+                            );
+                        }
 
                         return call_user_func(
                             $this->run,
@@ -4849,13 +5156,51 @@ return new class () {
                         );
                     }
 
+                    private function rows(): array
+                    {
+                        return $this->fetch(implode(', ', $this->columns));
+                    }
+
+                    /**
+                     * The first row, in a list, without loading the relations.
+                     */
+                    private function firstRows(): array
+                    {
+                        $limit = $this->limit;
+                        $rows = $this->limit(1)->rows();
+                        $this->limit = $limit;
+
+                        return $rows;
+                    }
+
+                    private function aggregate(string $expression)
+                    {
+                        $rows = $this->fetch($expression.' AS aggregate', false);
+
+                        if (empty($rows) || is_null($rows[0]['aggregate'])) {
+                            return 'COUNT(*)' === $expression ? 0 : null;
+                        }
+
+                        $value = $rows[0]['aggregate'];
+
+                        return is_numeric($value) ? $value + 0 : $value;
+                    }
+
                     private function fetch(string $columns, bool $ordered = true): array
                     {
                         if (!is_null($this->offset) && is_null($this->limit)) {
                             throw new LogicException('An offset needs a limit.');
                         }
 
-                        $sql = 'SELECT '.$columns.' FROM '.$this->quote($this->table).$this->clause();
+                        $sql = 'SELECT '.$columns.' FROM '.$this->quote($this->table).implode('', $this->joins).$this->clause();
+
+                        if ($this->groups) {
+                            $sql .= ' GROUP BY '.implode(', ', $this->groups);
+                        }
+
+                        if ($this->having) {
+                            $sql .= ' HAVING '.implode(' AND ', $this->having);
+                        }
 
                         if ($ordered && $this->orders) {
                             $sql .= ' ORDER BY '.implode(', ', $this->orders);
@@ -4865,12 +5210,99 @@ return new class () {
                             $sql .= ' LIMIT '.$this->limit.(is_null($this->offset) ? '' : ' OFFSET '.$this->offset);
                         }
 
-                        return call_user_func($this->run, $sql, $this->params, true);
+                        return call_user_func($this->run, $sql, array_merge($this->params, $this->havingParams), true);
+                    }
+
+                    private function addJoin(string $type, string $table, string $first, string $operator, string $second)
+                    {
+                        if (!in_array($operator, ['=', '!=', '<>', '<', '<=', '>', '>='], true)) {
+                            throw new InvalidArgumentException('Invalid operator for the join: '.$operator);
+                        }
+
+                        $this->joins[] = ' '.$type.' JOIN '.$this->quote($table).' ON '.$this->quote($first).' '.$operator.' '.$this->quote($second);
+
+                        return $this;
+                    }
+
+                    private function relation(string $name, string $type, string $table, string $relatedKey, string $localKey, $callback)
+                    {
+                        $this->quote($table);
+                        $this->quote($relatedKey);
+                        $this->quote($localKey);
+
+                        if (!is_null($callback) && !is_callable($callback)) {
+                            throw new InvalidArgumentException('The callback of the "'.$name.'" relation isn\'t callable.');
+                        }
+
+                        $this->relations[$name] = [$type, $table, $relatedKey, $localKey, $callback];
+
+                        return $this;
+                    }
+
+                    /**
+                     * Add the relations to the rows: a query for each relation, whatever the number of rows.
+                     */
+                    private function load(array $rows): array
+                    {
+                        foreach ($this->relations as $name => $relation) {
+                            list($type, $table, $relatedKey, $localKey, $callback) = $relation;
+                            $local = substr(strrchr('.'.$localKey, '.'), 1);
+                            $related = substr(strrchr('.'.$relatedKey, '.'), 1);
+                            $values = [];
+
+                            foreach ($rows as $row) {
+                                if (isset($row[$local])) {
+                                    $values[$row[$local]] = $row[$local];
+                                }
+                            }
+
+                            $found = [];
+
+                            if ($values) {
+                                $query = $this->database->table($table)->where($relatedKey, array_values($values));
+
+                                if ($callback) {
+                                    call_user_func($callback, $query);
+                                }
+
+                                foreach ($query->get() as $item) {
+                                    $found[$item[$related] ?? null][] = $item;
+                                }
+                            }
+
+                            foreach ($rows as $index => $row) {
+                                $items = isset($row[$local]) ? ($found[$row[$local]] ?? []) : [];
+                                $rows[$index][$name] = 'many' === $type ? $items : ($items[0] ?? null);
+                            }
+                        }
+
+                        return $rows;
                     }
 
                     private function clause(): string
                     {
-                        return $this->conditions ? ' WHERE '.implode(' AND ', $this->conditions) : '';
+                        $conditions = $this->conditions;
+
+                        if (!is_null($this->softDeletes) && 'with' !== $this->trashed) {
+                            $column = $this->softDeletesColumn;
+                            array_unshift($conditions, $column.('only' === $this->trashed ? ' IS NOT NULL' : ' IS NULL'));
+                        }
+
+                        return $conditions ? ' WHERE '.implode(' AND ', $conditions) : '';
+                    }
+
+                    private function requireSoftDeletes()
+                    {
+                        if (is_null($this->softDeletes)) {
+                            throw new LogicException('Enable the soft deletes with softDeletes() first.');
+                        }
+                    }
+
+                    private function noJoins()
+                    {
+                        if ($this->joins) {
+                            throw new LogicException('Updating or deleting rows of a query with joins isn\'t supported.');
+                        }
                     }
 
                     private function requireConditions()
@@ -8075,6 +8507,13 @@ return new class () {
             private $handlers = [];
 
             /**
+             * Options of the handlers, job name => `tries` and `backoff`.
+             *
+             * @var array[]
+             */
+            private $handlerOptions = [];
+
+            /**
              * Options, see `configure()`.
              *
              * @var array
@@ -8107,7 +8546,8 @@ return new class () {
              * Options:
              * - table: table of the jobs
              * - tries: attempts before a job is marked as failed
-             * - backoff: seconds waited before a new attempt, multiplied by the attempts already made
+             * - backoff: seconds waited before a new attempt, multiplied by the attempts already made, or a list
+             *   with the seconds of each attempt (`[10, 60, 300]`, the last one is used for the next attempts)
              * - retry_after: seconds after which a job taken by a worker that never finished it is processed again
              *
              * @throws InvalidArgumentException For unknown options
@@ -8127,10 +8567,19 @@ return new class () {
             /**
              * Register the handler of a job, it receives the payload and the job
              * (id, queue, name and attempts) and can throw an exception to fail.
+             *
+             * @param array $options `tries` and `backoff` of this job, instead of the ones of `configure()`
              */
-            public function handle(string $job, callable $handler)
+            public function handle(string $job, callable $handler, array $options = [])
             {
+                $unknown = array_diff_key($options, ['tries' => 1, 'backoff' => 1]);
+
+                if (!empty($unknown)) {
+                    throw new InvalidArgumentException(sprintf('Unknown job options: %s.', implode(', ', array_keys($unknown))));
+                }
+
                 $this->handlers[$job] = $handler;
+                $this->handlerOptions[$job] = $options;
             }
 
             /**
@@ -8147,40 +8596,82 @@ return new class () {
              */
             public function push(string $job, array $payload = [], int $delay = 0, string $queue = 'default'): string
             {
-                $encoded = json_encode($payload);
-
-                if (false === $encoded) {
-                    throw new InvalidArgumentException('The payload of the job can\'t be encoded as JSON: '.json_last_error_msg().'.');
-                }
+                $encoded = $this->encode($payload);
 
                 $this->prepare();
 
                 $now = time();
                 $id = sprintf('%010d%06d%s', $now, (int) (fmod(microtime(true), 1) * 1000000), bin2hex(random_bytes(3)));
 
-                $this->service('database')->create($this->options['table'], [
-                    'id' => $id,
-                    'queue_name' => $queue,
-                    'job_name' => $job,
-                    'payload' => $encoded,
-                    'attempts' => 0,
-                    'available_at' => $now + max(0, $delay),
-                    'created_at' => $now,
-                ]);
+                return $this->insert($id, $job, $encoded, $delay, $queue);
+            }
 
-                return $id;
+            /**
+             * Add a job unless the same one (same name, payload and queue) is already waiting, or failed
+             * and not retried or forgotten: a double click or a repeated webhook queue it once.
+             *
+             * @return string Id of the job, the one of the existing job when there is one
+             */
+            public function pushUnique(string $job, array $payload = [], int $delay = 0, string $queue = 'default'): string
+            {
+                $encoded = $this->encode($payload);
+
+                $this->prepare();
+
+                // 40 characters, the size of the id column
+                $id = 'u'.substr(sha1(json_encode([$queue, $job, $encoded])), 0, 39);
+
+                if (!is_null($this->service('database')->read($this->options['table'], $id))) {
+                    return $id;
+                }
+
+                try {
+                    return $this->insert($id, $job, $encoded, $delay, $queue);
+                } catch (PDOException $exception) {
+                    // another process added it in the meantime
+                    if (!is_null($this->service('database')->read($this->options['table'], $id))) {
+                        return $id;
+                    }
+
+                    throw $exception;
+                }
+            }
+
+            /**
+             * Add many jobs at once: all of them or none.
+             *
+             * @param array[] $jobs  Each one is `[$job, $payload, $delay]`, the payload and the delay are optional
+             * @param string  $queue Name of the queue
+             *
+             * @return string[] Ids of the jobs, in the same order
+             */
+            public function pushMany(array $jobs, string $queue = 'default'): array
+            {
+                $this->prepare();
+
+                return $this->service('database')->transactional(function () use ($jobs, $queue) {
+                    $ids = [];
+
+                    foreach ($jobs as $job) {
+                        $job = array_values((array) $job);
+                        $ids[] = $this->push((string) $job[0], (array) ($job[1] ?? []), (int) ($job[2] ?? 0), $queue);
+                    }
+
+                    return $ids;
+                });
             }
 
             /**
              * Process the jobs of a queue that are ready, the oldest first.
              *
-             * @param string $queue   Name of the queue
-             * @param int    $max     Maximum number of jobs, 0 for no limit
-             * @param int    $seconds Seconds after which no new job is taken, 0 for no limit
+             * @param string|string[] $queue   Name of the queue, or the names of many in order of priority: a job of
+             *                                 the first queue is always taken before the ones of the next queues
+             * @param int             $max     Maximum number of jobs, 0 for no limit
+             * @param int             $seconds Seconds after which no new job is taken, 0 for no limit
              *
              * @return int Number of jobs taken, including the ones that failed
              */
-            public function work(string $queue = 'default', int $max = 0, int $seconds = 0): int
+            public function work($queue = 'default', int $max = 0, int $seconds = 0): int
             {
                 $this->prepare();
 
@@ -8188,7 +8679,15 @@ return new class () {
                 $count = 0;
 
                 while ((0 === $max || $count < $max) && (0 === $seconds || time() - $started < $seconds)) {
-                    $job = $this->reserve($queue);
+                    $job = null;
+
+                    foreach ((array) $queue as $name) {
+                        $job = $this->reserve((string) $name);
+
+                        if (!is_null($job)) {
+                            break;
+                        }
+                    }
 
                     if (is_null($job)) {
                         break;
@@ -8280,13 +8779,24 @@ return new class () {
 
                 // a job that stopped its worker (fatal error, time limit) never reaches the catch of process(): after the last
                 // attempt it's failed here, or it would be taken again forever
+                $custom = array_keys(array_filter($this->handlerOptions, function ($options) {
+                    return isset($options['tries']);
+                }));
+                $stalled = 'UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE queue_name = ? AND failed_at IS NULL AND attempts >= ? AND reserved_at IS NOT NULL AND reserved_at <= ?';
+                $stopped = [$now, 'The worker stopped before the job finished.', $queue];
+
+                // jobs with their own tries are checked apart
                 $database->query(
-                    sprintf(
-                        'UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE queue_name = ? AND failed_at IS NULL AND attempts >= ? AND reserved_at IS NOT NULL AND reserved_at <= ?',
-                        $this->table()
-                    ),
-                    [$now, 'The worker stopped before the job finished.', $queue, $this->options['tries'], $now - $this->options['retry_after']]
+                    sprintf($stalled, $this->table()).($custom ? ' AND job_name NOT IN ('.implode(', ', array_fill(0, count($custom), '?')).')' : ''),
+                    array_merge($stopped, [$this->options['tries'], $now - $this->options['retry_after']], $custom)
                 );
+
+                foreach ($custom as $name) {
+                    $database->query(
+                        sprintf($stalled, $this->table()).' AND job_name = ?',
+                        array_merge($stopped, [$this->tries($name), $now - $this->options['retry_after'], $name])
+                    );
+                }
 
                 $rows = $database->query(
                     sprintf('SELECT * FROM %s WHERE queue_name = ? AND %s ORDER BY available_at, id LIMIT 1', $this->table(), $available),
@@ -8333,7 +8843,7 @@ return new class () {
 
                     call_user_func($this->handlers[$row['job_name']], (array) json_decode($row['payload'], true), $job);
                 } catch (Throwable $exception) {
-                    $final = $job['attempts'] >= $this->options['tries'] || $missing;
+                    $final = $job['attempts'] >= $this->tries($row['job_name']) || $missing;
                     $error = get_class($exception).': '.$exception->getMessage();
 
                     if ($final) {
@@ -8344,7 +8854,7 @@ return new class () {
                     } else {
                         $database->query(
                             sprintf('UPDATE %s SET available_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE id = ? AND reservation = ?', $this->table()),
-                            [time() + $this->options['backoff'] * $job['attempts'], $error, $row['id'], $row['reservation']]
+                            [time() + $this->backoff($row['job_name'], $job['attempts']), $error, $row['id'], $row['reservation']]
                         );
                     }
 
@@ -8362,6 +8872,61 @@ return new class () {
                     sprintf('DELETE FROM %s WHERE id = ? AND reservation = ?', $this->table()),
                     [$row['id'], $row['reservation']]
                 );
+            }
+
+            /**
+             * Attempts before a job is failed.
+             */
+            private function tries(string $job): int
+            {
+                return (int) ($this->handlerOptions[$job]['tries'] ?? $this->options['tries']);
+            }
+
+            /**
+             * Seconds to wait after the given attempt of a job.
+             */
+            private function backoff(string $job, int $attempts): int
+            {
+                $backoff = $this->handlerOptions[$job]['backoff'] ?? $this->options['backoff'];
+
+                if (is_array($backoff)) {
+                    $backoff = array_values($backoff);
+
+                    return empty($backoff) ? 0 : (int) $backoff[min($attempts, count($backoff)) - 1];
+                }
+
+                return (int) $backoff * $attempts;
+            }
+
+            /**
+             * @throws InvalidArgumentException When the payload can't be encoded
+             */
+            private function encode(array $payload): string
+            {
+                $encoded = json_encode($payload);
+
+                if (false === $encoded) {
+                    throw new InvalidArgumentException('The payload of the job can\'t be encoded as JSON: '.json_last_error_msg().'.');
+                }
+
+                return $encoded;
+            }
+
+            private function insert(string $id, string $job, string $payload, int $delay, string $queue): string
+            {
+                $now = time();
+
+                $this->service('database')->create($this->options['table'], [
+                    'id' => $id,
+                    'queue_name' => $queue,
+                    'job_name' => $job,
+                    'payload' => $payload,
+                    'attempts' => 0,
+                    'available_at' => $now + max(0, $delay),
+                    'created_at' => $now,
+                ]);
+
+                return $id;
             }
 
             /**
@@ -11312,6 +11877,289 @@ return new class () {
                 }
 
                 return $template;
+            }
+        };
+
+        /**
+         * Translations of the messages of the application, with placeholders and plurals.
+         *
+         * The messages of a language are an array (nested arrays become keys with dots) from a PHP file returning it
+         * or a JSON file, found in a directory (`setDirectory()`, one file for each language, like `it.php`) or added
+         * with `add()`. A language like `pt-BR` falls back to `pt`, then to the fallback language.
+         *
+         *     $translator = $mf('translator');
+         *     $translator->setDirectory(__DIR__.'/lang');
+         *     $translator->setLocale($request->language(['en', 'it']));
+         *
+         *     $translator->get('welcome', ['name' => 'Ada']); // "Welcome, Ada!" for "welcome" => "Welcome, :name!"
+         *     $translator->choice('apples', 3);               // "3 apples" for "apples" => "{0} No apples|{1} One apple|[2,*] :count apples"
+         */
+        $deps['translator'] = new class () {
+            /**
+             * @var string
+             */
+            private $locale = 'en';
+
+            /**
+             * @var string
+             */
+            private $fallback = 'en';
+
+            /**
+             * @var string|null
+             */
+            private $directory;
+
+            /**
+             * Messages by locale, flattened.
+             *
+             * @var array[]
+             */
+            private $messages = [];
+
+            /**
+             * Locales whose files were already read.
+             *
+             * @var bool[]
+             */
+            private $loaded = [];
+
+            /**
+             * Rules of the plural forms, locale => callable returning the index of the form of a number.
+             *
+             * @var callable[]
+             */
+            private $rules = [];
+
+            /**
+             * Language of the messages, like `en` or `pt-BR`.
+             */
+            public function setLocale(string $locale)
+            {
+                $this->locale = $locale;
+            }
+
+            public function locale(): string
+            {
+                return $this->locale;
+            }
+
+            /**
+             * Language of the messages that are missing in the current one.
+             */
+            public function setFallback(string $locale)
+            {
+                $this->fallback = $locale;
+            }
+
+            /**
+             * Directory with a file for each language (`it.php` or `it.json`, `pt-BR.php`...): they're read when needed.
+             */
+            public function setDirectory(string $directory)
+            {
+                $this->directory = rtrim($directory, '/\\');
+                $this->loaded = [];
+            }
+
+            /**
+             * Add messages, merged with the ones of the language.
+             *
+             * @param array $messages Messages by key, nested arrays become keys with dots (`['auth' => ['failed' => '...']]` is `auth.failed`)
+             */
+            public function add(string $locale, array $messages)
+            {
+                $this->messages[$locale] = array_replace($this->messages[$locale] ?? [], $this->flatten($messages));
+            }
+
+            /**
+             * Function returning the index of the plural form used by a number, for the languages with more forms
+             * than "one" and "other" (the default: the first form for 1, the second for the other numbers).
+             * It's used by the messages with the forms separated by `|` and no selectors, like `one apple|:count apples`.
+             *
+             *     $translator->setPluralRule('fr', function ($count) { return $count < 2 ? 0 : 1; });
+             */
+            public function setPluralRule(string $locale, callable $rule)
+            {
+                $this->rules[$locale] = $rule;
+            }
+
+            /**
+             * Whether the message exists in the current language (or in its fallbacks).
+             */
+            public function has(string $key, $locale = null): bool
+            {
+                return !is_null($this->find($key, $locale));
+            }
+
+            /**
+             * Translate a message, the key itself when it doesn't exist.
+             *
+             * @param array $replace Values of the placeholders: `:name` is replaced by `$replace['name']`,
+             *                       `:Name` with the first letter in uppercase and `:NAME` in uppercase
+             */
+            public function get(string $key, array $replace = [], $locale = null): string
+            {
+                $message = $this->find($key, $locale);
+
+                return $this->replace(is_null($message) ? $key : $message, $replace);
+            }
+
+            /**
+             * Translate a message by a number, using `:count` as a placeholder. The forms are separated by `|`:
+             *
+             * - with selectors: `{0} none|{1} one|[2,5] a few|[6,*] many` (`{n}` an exact number, `[from,to]` a range, `*` no limit)
+             * - without selectors: `one apple|:count apples`, see `setPluralRule()`
+             *
+             * @param int|float $count
+             */
+            public function choice(string $key, $count, array $replace = [], $locale = null): string
+            {
+                $locale = $locale ?? $this->locale;
+                $message = $this->find($key, $locale);
+                $message = is_null($message) ? $key : $message;
+                $forms = explode('|', $message);
+
+                $text = null;
+
+                foreach ($forms as $form) {
+                    if (preg_match('/^\s*(?:\{(-?[0-9.]+)\}|\[(-?[0-9.]+),\s*(-?[0-9.]+|\*)\])\s*(.*)$/s', $form, $match)) {
+                        $exact = '' !== $match[1];
+
+                        if (($exact && (float) $match[1] === (float) $count)
+                            || (!$exact && $count >= (float) $match[2] && ('*' === $match[3] || $count <= (float) $match[3]))
+                        ) {
+                            $text = $match[4];
+
+                            break;
+                        }
+
+                        continue;
+                    }
+                }
+
+                if (is_null($text)) {
+                    // the forms with selectors that don't match are ignored, the plain ones are chosen by the rule
+                    $plain = array_values(array_filter($forms, function ($form) {
+                        return !preg_match('/^\s*(?:\{-?[0-9.]+\}|\[-?[0-9.]+,\s*(?:-?[0-9.]+|\*)\])/', $form);
+                    }));
+
+                    if (empty($plain)) {
+                        $plain = [$message];
+                    }
+
+                    $rule = $this->rules[$locale] ?? $this->rules[strtok($locale, '-')] ?? function ($count) {
+                        return 1 == $count ? 0 : 1;
+                    };
+
+                    $text = trim($plain[min((int) call_user_func($rule, $count), count($plain) - 1)]);
+                }
+
+                return $this->replace($text, ['count' => $count] + $replace);
+            }
+
+            /**
+             * Message in the first locale that has it, in order: `pt-BR`, `pt`, the fallback.
+             *
+             * @param string|null $locale
+             *
+             * @return string|null
+             */
+            private function find(string $key, $locale = null)
+            {
+                $locale = $locale ?? $this->locale;
+                $candidates = [$locale];
+
+                if (false !== strpos($locale, '-')) {
+                    $candidates[] = strtok($locale, '-');
+                }
+
+                $candidates[] = $this->fallback;
+
+                foreach (array_unique($candidates) as $candidate) {
+                    $this->read($candidate);
+
+                    if (isset($this->messages[$candidate][$key]) && is_string($this->messages[$candidate][$key])) {
+                        return $this->messages[$candidate][$key];
+                    }
+                }
+
+                return null;
+            }
+
+            /**
+             * Read the file of a locale from the directory, once.
+             */
+            private function read(string $locale)
+            {
+                if (is_null($this->directory) || isset($this->loaded[$locale])) {
+                    return;
+                }
+
+                $this->loaded[$locale] = true;
+
+                // the name comes from the application or from a request: it must be a plain language tag
+                if (!preg_match('/^[a-zA-Z0-9]+([_-][a-zA-Z0-9]+)*$/', $locale)) {
+                    return;
+                }
+
+                $messages = [];
+
+                if (is_file($file = $this->directory.'/'.$locale.'.php')) {
+                    $messages = (function ($file) {
+                        return include $file;
+                    })($file);
+                } elseif (is_file($file = $this->directory.'/'.$locale.'.json')) {
+                    $messages = json_decode((string) file_get_contents($file), true);
+
+                    if (!is_array($messages)) {
+                        throw new UnexpectedValueException(sprintf('The translations file %s isn\'t valid JSON.', $file));
+                    }
+                }
+
+                if (!is_array($messages)) {
+                    throw new UnexpectedValueException(sprintf('The translations file %s must return an array.', $file));
+                }
+
+                // messages added with add() take precedence over the files
+                $this->messages[$locale] = array_replace($this->flatten($messages), $this->messages[$locale] ?? []);
+            }
+
+            private function flatten(array $messages, string $prefix = ''): array
+            {
+                $flat = [];
+
+                foreach ($messages as $key => $value) {
+                    if (is_array($value)) {
+                        $flat += $this->flatten($value, $prefix.$key.'.');
+                    } else {
+                        $flat[$prefix.$key] = $value;
+                    }
+                }
+
+                return $flat;
+            }
+
+            private function replace(string $message, array $replace): string
+            {
+                if (empty($replace)) {
+                    return $message;
+                }
+
+                $pairs = [];
+
+                foreach ($replace as $name => $value) {
+                    $value = (string) $value;
+                    $pairs[':'.$name] = $value;
+                    $pairs[':'.ucfirst($name)] = ucfirst($value);
+                    $pairs[':'.strtoupper($name)] = strtoupper($value);
+                }
+
+                // the longest names first: `:name` doesn't replace the start of `:names`
+                uksort($pairs, function ($a, $b) {
+                    return strlen($b) - strlen($a);
+                });
+
+                return strtr($message, $pairs);
             }
         };
 

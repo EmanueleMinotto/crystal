@@ -143,6 +143,7 @@ $report = $mf('container')->make(Report::class); // receives a FileCache
 | `limiter` | rate limiting, see [[Rate Limiting]] |
 | `listener` | events, see [[Event Listener]] |
 | `logger` | logs, see [[Logger]] |
+| `translator` | translations, plurals and placeholders, see [[Translator]] |
 | `mailer` | emails, see [[Mailer]] |
 | `middleware` | middlewares, see [[Middleware]] |
 | `migrations` | database migrations, see [[Migrations]] |
