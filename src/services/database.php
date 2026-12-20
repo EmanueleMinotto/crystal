@@ -1,6 +1,18 @@
 <?php
 
-$deps['database'] = new class () {
+$deps['database'] = new class ($deps) {
+    /**
+     * Dynamic set of dependencies, used to retrieve the listener service.
+     *
+     * @var array
+     */
+    private $deps;
+
+    public function __construct(array &$deps = [])
+    {
+        $this->deps = &$deps;
+    }
+
     /**
      * Shared PDO instance.
      *
@@ -176,9 +188,13 @@ $deps['database'] = new class () {
             $lastInsertId = $values['id'];
         }
 
-        return is_numeric($lastInsertId)
+        $id = is_numeric($lastInsertId)
             ? (int) $lastInsertId
             : $lastInsertId;
+
+        $this->emit('database:created', ['table' => $table, 'values' => $values, 'id' => $id]);
+
+        return $id;
     }
 
     /**
@@ -288,7 +304,11 @@ $deps['database'] = new class () {
             $where['sql']
         ));
 
-        return $stmt->execute($positional ? array_merge($params, $where['params']) : $params + $where['params']);
+        $done = $stmt->execute($positional ? array_merge($params, $where['params']) : $params + $where['params']);
+
+        $this->emit('database:updated', ['table' => $table, 'values' => $values, 'where' => $where['sql'], 'params' => $where['params']]);
+
+        return $done;
     }
 
     /**
@@ -303,7 +323,11 @@ $deps['database'] = new class () {
             $where['sql']
         ));
 
-        return $stmt->execute($where['params']);
+        $done = $stmt->execute($where['params']);
+
+        $this->emit('database:deleted', ['table' => $table, 'where' => $where['sql'], 'params' => $where['params']]);
+
+        return $done;
     }
 
     /**
@@ -1151,5 +1175,17 @@ $deps['database'] = new class () {
 
         // not reachable: other types are refused by array_is_list() above
         throw new InvalidArgumentException(sprintf('Conditions of type "%s" are not supported.', gettype($value)));
+    }
+
+    /**
+     * Dispatch an event of the service, when the listener service can do it.
+     */
+    private function emit(string $name, array $data = [])
+    {
+        $listener = $this->deps['listener'] ?? null;
+
+        if (is_object($listener) && method_exists($listener, 'emit')) {
+            $listener->emit($name, $data);
+        }
     }
 };

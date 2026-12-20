@@ -217,6 +217,8 @@ $deps['migrations'] = new class ($deps) {
             if ($db->inTransaction()) {
                 $db->commit();
             }
+
+            $this->emit('up' === $direction ? 'migrations:migrated' : 'migrations:rolledback', ['version' => $version]);
         } catch (Throwable $exception) {
             if ($db->inTransaction()) {
                 $db->rollBack();
@@ -250,5 +252,17 @@ $deps['migrations'] = new class ($deps) {
         return is_callable($database)
             ? call_user_func($database)
             : $database;
+    }
+
+    /**
+     * Dispatch an event of the service, when the listener service can do it.
+     */
+    private function emit(string $name, array $data = [])
+    {
+        $listener = $this->deps['listener'] ?? null;
+
+        if (is_object($listener) && method_exists($listener, 'emit')) {
+            $listener->emit($name, $data);
+        }
     }
 };

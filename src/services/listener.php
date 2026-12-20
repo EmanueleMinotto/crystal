@@ -25,6 +25,35 @@ $deps['listener'] = new class () {
         return $event;
     }
 
+    /**
+     * Dispatch an event made of a name and a payload, the values of the payload are its public properties
+     * (`$event->user`), the name is `$event->name`. Used by the built-in services, see the wiki.
+     *
+     * @return object The event
+     */
+    public function emit(string $name, array $data = [])
+    {
+        $event = new class ($name) extends stdClass {
+            public $name;
+
+            public function __construct(string $name)
+            {
+                $this->name = $name;
+            }
+
+            public function getCrystalEventName()
+            {
+                return $this->name;
+            }
+        };
+
+        foreach ($data as $key => $value) {
+            $event->{$key} = $value;
+        }
+
+        return $this->dispatch($event);
+    }
+
     public function on(string $eventName, callable $callback)
     {
         if (empty($this->listeners[$eventName])) {

@@ -4361,7 +4361,19 @@ return new class () {
             }
         };
 
-        $deps['database'] = new class () {
+        $deps['database'] = new class ($deps) {
+            /**
+             * Dynamic set of dependencies, used to retrieve the listener service.
+             *
+             * @var array
+             */
+            private $deps;
+
+            public function __construct(array &$deps = [])
+            {
+                $this->deps = &$deps;
+            }
+
             /**
              * Shared PDO instance.
              *
@@ -4537,9 +4549,13 @@ return new class () {
                     $lastInsertId = $values['id'];
                 }
 
-                return is_numeric($lastInsertId)
+                $id = is_numeric($lastInsertId)
                     ? (int) $lastInsertId
                     : $lastInsertId;
+
+                $this->emit('database:created', ['table' => $table, 'values' => $values, 'id' => $id]);
+
+                return $id;
             }
 
             /**
@@ -4649,7 +4665,11 @@ return new class () {
                     $where['sql']
                 ));
 
-                return $stmt->execute($positional ? array_merge($params, $where['params']) : $params + $where['params']);
+                $done = $stmt->execute($positional ? array_merge($params, $where['params']) : $params + $where['params']);
+
+                $this->emit('database:updated', ['table' => $table, 'values' => $values, 'where' => $where['sql'], 'params' => $where['params']]);
+
+                return $done;
             }
 
             /**
@@ -4664,7 +4684,11 @@ return new class () {
                     $where['sql']
                 ));
 
-                return $stmt->execute($where['params']);
+                $done = $stmt->execute($where['params']);
+
+                $this->emit('database:deleted', ['table' => $table, 'where' => $where['sql'], 'params' => $where['params']]);
+
+                return $done;
             }
 
             /**
@@ -5513,6 +5537,18 @@ return new class () {
                 // not reachable: other types are refused by array_is_list() above
                 throw new InvalidArgumentException(sprintf('Conditions of type "%s" are not supported.', gettype($value)));
             }
+
+            /**
+             * Dispatch an event of the service, when the listener service can do it.
+             */
+            private function emit(string $name, array $data = [])
+            {
+                $listener = $this->deps['listener'] ?? null;
+
+                if (is_object($listener) && method_exists($listener, 'emit')) {
+                    $listener->emit($name, $data);
+                }
+            }
         };
 
         /**
@@ -5953,6 +5989,8 @@ return new class () {
              */
             public function report($exception)
             {
+                $this->emit('error:reported', ['exception' => $exception]);
+
                 if (!is_null($this->reporter)) {
                     call_user_func($this->reporter, $exception);
 
@@ -5982,6 +6020,18 @@ return new class () {
                 return is_callable($service)
                     ? call_user_func($service)
                     : $service;
+            }
+
+            /**
+             * Dispatch an event of the service, when the listener service can do it.
+             */
+            private function emit(string $name, array $data = [])
+            {
+                $listener = $this->deps['listener'] ?? null;
+
+                if (is_object($listener) && method_exists($listener, 'emit')) {
+                    $listener->emit($name, $data);
+                }
             }
         };
 
@@ -7178,6 +7228,35 @@ return new class () {
                 return $event;
             }
 
+            /**
+             * Dispatch an event made of a name and a payload, the values of the payload are its public properties
+             * (`$event->user`), the name is `$event->name`. Used by the built-in services, see the wiki.
+             *
+             * @return object The event
+             */
+            public function emit(string $name, array $data = [])
+            {
+                $event = new class ($name) extends stdClass {
+                    public $name;
+
+                    public function __construct(string $name)
+                    {
+                        $this->name = $name;
+                    }
+
+                    public function getCrystalEventName()
+                    {
+                        return $this->name;
+                    }
+                };
+
+                foreach ($data as $key => $value) {
+                    $event->{$key} = $value;
+                }
+
+                return $this->dispatch($event);
+            }
+
             public function on(string $eventName, callable $callback)
             {
                 if (empty($this->listeners[$eventName])) {
@@ -7496,7 +7575,19 @@ return new class () {
          * @see https://www.rfc-editor.org/rfc/rfc5321 (SMTP)
          * @see https://www.rfc-editor.org/rfc/rfc2045 (MIME)
          */
-        $deps['mailer'] = new class () {
+        $deps['mailer'] = new class ($deps) {
+            /**
+             * Dynamic set of dependencies, used to retrieve the listener service.
+             *
+             * @var array
+             */
+            private $deps;
+
+            public function __construct(array &$deps = [])
+            {
+                $this->deps = &$deps;
+            }
+
             /**
              * Active driver instance.
              *
@@ -7754,7 +7845,12 @@ return new class () {
                     $this->setDriver('mail');
                 }
 
-                return (bool) $this->driver->send($this->compose($message));
+                $composed = $this->compose($message);
+                $sent = (bool) $this->driver->send($composed);
+
+                $this->emit('mailer:sent', ['message' => $message, 'sent' => $sent]);
+
+                return $sent;
             }
 
             /**
@@ -7960,6 +8056,18 @@ return new class () {
                     'headers' => $headers,
                     'body' => $content[1],
                 ];
+            }
+
+            /**
+             * Dispatch an event of the service, when the listener service can do it.
+             */
+            private function emit(string $name, array $data = [])
+            {
+                $listener = $this->deps['listener'] ?? null;
+
+                if (is_object($listener) && method_exists($listener, 'emit')) {
+                    $listener->emit($name, $data);
+                }
             }
         };
 
@@ -8326,6 +8434,8 @@ return new class () {
                     if ($db->inTransaction()) {
                         $db->commit();
                     }
+
+                    $this->emit('up' === $direction ? 'migrations:migrated' : 'migrations:rolledback', ['version' => $version]);
                 } catch (Throwable $exception) {
                     if ($db->inTransaction()) {
                         $db->rollBack();
@@ -8359,6 +8469,18 @@ return new class () {
                 return is_callable($database)
                     ? call_user_func($database)
                     : $database;
+            }
+
+            /**
+             * Dispatch an event of the service, when the listener service can do it.
+             */
+            private function emit(string $name, array $data = [])
+            {
+                $listener = $this->deps['listener'] ?? null;
+
+                if (is_object($listener) && method_exists($listener, 'emit')) {
+                    $listener->emit($name, $data);
+                }
             }
         };
 
@@ -8835,13 +8957,16 @@ return new class () {
                 ];
 
                 $missing = !isset($this->handlers[$row['job_name']]);
+                $payload = (array) json_decode($row['payload'], true);
+
+                $this->emit('queue:processing', ['job' => $job, 'payload' => $payload]);
 
                 try {
                     if ($missing) {
                         throw new LogicException(sprintf('The job "%s" has no handler, register it with queue->handle().', $row['job_name']));
                     }
 
-                    call_user_func($this->handlers[$row['job_name']], (array) json_decode($row['payload'], true), $job);
+                    call_user_func($this->handlers[$row['job_name']], $payload, $job);
                 } catch (Throwable $exception) {
                     $final = $job['attempts'] >= $this->tries($row['job_name']) || $missing;
                     $error = get_class($exception).': '.$exception->getMessage();
@@ -8858,6 +8983,8 @@ return new class () {
                         );
                     }
 
+                    $this->emit('queue:failed', ['job' => $job, 'payload' => $payload, 'exception' => $exception, 'final' => $final]);
+
                     $errors = $this->deps['errors'] ?? null;
 
                     if (is_object($errors) && method_exists($errors, 'report')) {
@@ -8872,6 +8999,8 @@ return new class () {
                     sprintf('DELETE FROM %s WHERE id = ? AND reservation = ?', $this->table()),
                     [$row['id'], $row['reservation']]
                 );
+
+                $this->emit('queue:processed', ['job' => $job, 'payload' => $payload]);
             }
 
             /**
@@ -8925,6 +9054,8 @@ return new class () {
                     'available_at' => $now + max(0, $delay),
                     'created_at' => $now,
                 ]);
+
+                $this->emit('queue:pushed', ['id' => $id, 'job' => $job, 'queue' => $queue, 'payload' => (array) json_decode($payload, true)]);
 
                 return $id;
             }
@@ -8984,6 +9115,18 @@ return new class () {
                 return is_callable($service)
                     ? call_user_func($service)
                     : $service;
+            }
+
+            /**
+             * Dispatch an event of the service, when the listener service can do it.
+             */
+            private function emit(string $name, array $data = [])
+            {
+                $listener = $this->deps['listener'] ?? null;
+
+                if (is_object($listener) && method_exists($listener, 'emit')) {
+                    $listener->emit($name, $data);
+                }
             }
         };
 
@@ -11038,8 +11181,12 @@ return new class () {
                         call_user_func($this->tasks[$name]['callback']);
 
                         $results[$name] = null;
+
+                        $this->emit('scheduler:ran', ['task' => $name]);
                     } catch (Throwable $exception) {
                         $results[$name] = $exception;
+
+                        $this->emit('scheduler:failed', ['task' => $name, 'exception' => $exception]);
                         $errors = $this->deps['errors'] ?? null;
 
                         if (is_object($errors) && method_exists($errors, 'report')) {
@@ -11130,6 +11277,18 @@ return new class () {
                 }
 
                 return $matched;
+            }
+
+            /**
+             * Dispatch an event of the service, when the listener service can do it.
+             */
+            private function emit(string $name, array $data = [])
+            {
+                $listener = $this->deps['listener'] ?? null;
+
+                if (is_object($listener) && method_exists($listener, 'emit')) {
+                    $listener->emit($name, $data);
+                }
             }
         };
 
@@ -12177,7 +12336,19 @@ return new class () {
          *
          * @link https://www.php.net/manual/en/features.file-upload.php
          */
-        $deps['upload'] = new class () {
+        $deps['upload'] = new class ($deps) {
+            /**
+             * Dynamic set of dependencies, used to retrieve the listener service.
+             *
+             * @var array
+             */
+            private $deps;
+
+            public function __construct(array &$deps = [])
+            {
+                $this->deps = &$deps;
+            }
+
             /**
              * Extensions of the most common types.
              *
@@ -12265,13 +12436,17 @@ return new class () {
                     $this->fail(500, 'The uploaded file can\'t be stored.');
                 }
 
-                return [
+                $stored = [
                     'name' => $name,
                     'path' => $path,
                     'original' => basename(str_replace('\\', '/', (string) $file['name'])),
                     'type' => $type,
                     'size' => $size,
                 ];
+
+                $this->emit('upload:stored', ['file' => $stored]);
+
+                return $stored;
             }
 
             /**
@@ -12399,6 +12574,18 @@ return new class () {
                         return $this->status;
                     }
                 };
+            }
+
+            /**
+             * Dispatch an event of the service, when the listener service can do it.
+             */
+            private function emit(string $name, array $data = [])
+            {
+                $listener = $this->deps['listener'] ?? null;
+
+                if (is_object($listener) && method_exists($listener, 'emit')) {
+                    $listener->emit($name, $data);
+                }
             }
         };
 

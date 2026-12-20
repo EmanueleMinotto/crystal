@@ -438,6 +438,8 @@ $deps['errors'] = new class ($deps) {
      */
     public function report($exception)
     {
+        $this->emit('error:reported', ['exception' => $exception]);
+
         if (!is_null($this->reporter)) {
             call_user_func($this->reporter, $exception);
 
@@ -467,5 +469,17 @@ $deps['errors'] = new class ($deps) {
         return is_callable($service)
             ? call_user_func($service)
             : $service;
+    }
+
+    /**
+     * Dispatch an event of the service, when the listener service can do it.
+     */
+    private function emit(string $name, array $data = [])
+    {
+        $listener = $this->deps['listener'] ?? null;
+
+        if (is_object($listener) && method_exists($listener, 'emit')) {
+            $listener->emit($name, $data);
+        }
     }
 };

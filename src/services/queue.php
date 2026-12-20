@@ -353,13 +353,16 @@ $deps['queue'] = new class ($deps) {
         ];
 
         $missing = !isset($this->handlers[$row['job_name']]);
+        $payload = (array) json_decode($row['payload'], true);
+
+        $this->emit('queue:processing', ['job' => $job, 'payload' => $payload]);
 
         try {
             if ($missing) {
                 throw new LogicException(sprintf('The job "%s" has no handler, register it with queue->handle().', $row['job_name']));
             }
 
-            call_user_func($this->handlers[$row['job_name']], (array) json_decode($row['payload'], true), $job);
+            call_user_func($this->handlers[$row['job_name']], $payload, $job);
         } catch (Throwable $exception) {
             $final = $job['attempts'] >= $this->tries($row['job_name']) || $missing;
             $error = get_class($exception).': '.$exception->getMessage();
@@ -376,6 +379,8 @@ $deps['queue'] = new class ($deps) {
                 );
             }
 
+            $this->emit('queue:failed', ['job' => $job, 'payload' => $payload, 'exception' => $exception, 'final' => $final]);
+
             $errors = $this->deps['errors'] ?? null;
 
             if (is_object($errors) && method_exists($errors, 'report')) {
@@ -390,6 +395,8 @@ $deps['queue'] = new class ($deps) {
             sprintf('DELETE FROM %s WHERE id = ? AND reservation = ?', $this->table()),
             [$row['id'], $row['reservation']]
         );
+
+        $this->emit('queue:processed', ['job' => $job, 'payload' => $payload]);
     }
 
     /**
@@ -443,6 +450,8 @@ $deps['queue'] = new class ($deps) {
             'available_at' => $now + max(0, $delay),
             'created_at' => $now,
         ]);
+
+        $this->emit('queue:pushed', ['id' => $id, 'job' => $job, 'queue' => $queue, 'payload' => (array) json_decode($payload, true)]);
 
         return $id;
     }
@@ -502,5 +511,17 @@ $deps['queue'] = new class ($deps) {
         return is_callable($service)
             ? call_user_func($service)
             : $service;
+    }
+
+    /**
+     * Dispatch an event of the service, when the listener service can do it.
+     */
+    private function emit(string $name, array $data = [])
+    {
+        $listener = $this->deps['listener'] ?? null;
+
+        if (is_object($listener) && method_exists($listener, 'emit')) {
+            $listener->emit($name, $data);
+        }
     }
 };

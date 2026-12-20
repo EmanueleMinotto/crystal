@@ -99,4 +99,22 @@ $mf('listener')->dispatch('cache:cleared');
 
 ## Built-in events
 
-[[Authentication]] dispatches `auth:login`, `auth:logout`, `auth:failed` and `auth:lockout`.
+Events are dispatched only when a listener is registered, without listeners nothing changes. Besides the ones dispatched by [[Authentication]], the built-in events have a name and public properties (`$event->name`, and the ones listed here):
+
+| Event | Properties |
+| --- | --- |
+| `auth:login`, `auth:logout`, `auth:failed`, `auth:lockout` | `user`, `identifier` |
+| `database:created` | `table`, `values`, `id` |
+| `database:updated` | `table`, `values`, `where`, `params` |
+| `database:deleted` | `table`, `where`, `params` |
+| `queue:pushed` | `id`, `job`, `queue`, `payload` |
+| `queue:processing`, `queue:processed` | `job` (`id`, `queue`, `name`, `attempts`), `payload` |
+| `queue:failed` | `job`, `payload`, `exception`, `final` (no more retries) |
+| `mailer:sent` | `message`, `sent` |
+| `migrations:migrated`, `migrations:rolledback` | `version` |
+| `scheduler:ran` | `task` |
+| `scheduler:failed` | `task`, `exception` |
+| `upload:stored` | `file` |
+| `error:reported` | `exception` |
+
+`database:*` are dispatched by `create()`, `update()` and `delete()` (the query builder isn't included), also for the tables of the queue and of the migrations. Your own events can use the same shape with `$listener->emit('order:paid', ['order' => $order])`.
