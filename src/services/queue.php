@@ -228,6 +228,16 @@ $deps['queue'] = new class ($deps) {
         $available = 'failed_at IS NULL AND available_at <= ? AND (reserved_at IS NULL OR reserved_at <= ?)';
         $params = [$now, $now - $this->options['retry_after']];
 
+        // a job that stopped its worker (fatal error, time limit) never reaches the catch of process(): after the last
+        // attempt it's failed here, or it would be taken again forever
+        $database->query(
+            sprintf(
+                'UPDATE %s SET failed_at = ?, error = ?, reserved_at = NULL, reservation = NULL WHERE queue_name = ? AND failed_at IS NULL AND attempts >= ? AND reserved_at IS NOT NULL AND reserved_at <= ?',
+                $this->table()
+            ),
+            [$now, 'The worker stopped before the job finished.', $queue, $this->options['tries'], $now - $this->options['retry_after']]
+        );
+
         $rows = $database->query(
             sprintf('SELECT * FROM %s WHERE queue_name = ? AND %s ORDER BY available_at, id LIMIT 1', $this->table(), $available),
             array_merge([$queue], $params)
