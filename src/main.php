@@ -531,7 +531,7 @@ return new class () {
          *
          * @return void
          */
-        $deploy = function ($regex, $cb, $method = 'GET', $priority = 0) use (&$deploy, &$matches, &$routing, $base, $dispatch, $finalize, $emit) {
+        $deploy = function ($regex, $cb, $method = 'GET', $priority = 0) use (&$deploy, &$deps, &$matches, &$routing, $base, $dispatch, $finalize, $emit) {
             // Checking well formed call
             assert(is_string($regex));
             assert(is_callable($cb));
@@ -558,7 +558,14 @@ return new class () {
             }
 
             if (preg_match('#^'.$base.$regex.'$#', parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), $submatches)) {
-                if (!preg_match('#'.$method.'#', $_SERVER['REQUEST_METHOD'])) {
+                $router = $deps['router'] ?? null;
+                $requested = $_SERVER['REQUEST_METHOD'];
+
+                if ('HEAD' === $requested && is_object($router) && method_exists($router, 'isMatchingHead') && $router->isMatchingHead() && preg_match('#'.$method.'#', 'GET')) {
+                    $requested = 'GET';
+                }
+
+                if (!preg_match('#'.$method.'#', $requested)) {
                     // used for the 405 response
                     $routing['methods'][] = $method;
 

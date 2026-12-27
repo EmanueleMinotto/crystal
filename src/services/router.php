@@ -36,6 +36,13 @@ $deps['router'] = new class ($deps, $this) {
     private $firstMatch = false;
 
     /**
+     * Whether the routes of GET requests answer HEAD requests too.
+     *
+     * @var bool
+     */
+    private $matchHead = false;
+
+    /**
      * @param array    $deps Dynamic set of dependencies.
      * @param callable $mf   The framework instance.
      */
@@ -57,6 +64,19 @@ $deps['router'] = new class ($deps, $this) {
     public function isFirstMatch(): bool
     {
         return $this->firstMatch;
+    }
+
+    /**
+     * Answer HEAD requests with the routes of GET requests, PHP doesn't send the body.
+     */
+    public function matchHead(bool $enabled = true)
+    {
+        $this->matchHead = $enabled;
+    }
+
+    public function isMatchingHead(): bool
+    {
+        return $this->matchHead;
     }
 
     /**

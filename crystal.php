@@ -461,13 +461,6 @@ return new class () {
             private $gates = [];
 
             /**
-             * Hash verified when the user doesn't exist, to keep the same response time.
-             *
-             * @var string|null
-             */
-            private $dummyHash;
-
-            /**
              * Callback loading a user by its bearer token.
              *
              * @var callable|null
@@ -984,21 +977,29 @@ return new class () {
                     return false;
                 }
 
+                // counted before verifying: parallel requests can't all pass the check above
+                $counted = !is_null($this->throttle) && $this->atomicCount();
+
+                if ($counted && $this->hit($identifier) > $this->throttle['max']) {
+                    $this->dispatch('auth:lockout', null, $identifier);
+
+                    return false;
+                }
+
                 $user = call_user_func($this->findByIdentifier, $identifier);
                 $hash = is_null($user) ? null : $this->field($user, 'password');
 
                 if (!is_string($hash)) {
-                    // the hash is verified anyway, the response time doesn't reveal if the user exists
-                    if (is_null($this->dummyHash)) {
-                        $this->dummyHash = $this->hash('');
-                    }
-
-                    $hash = $this->dummyHash;
+                    // hashing costs like verifying, the response time doesn't reveal if the user exists
+                    $this->hash($password);
                     $user = null;
                 }
 
-                if (!$this->verify($password, $hash) || is_null($user)) {
-                    $this->hit($identifier);
+                if (is_null($user) || !$this->verify($password, $hash)) {
+                    if (!$counted) {
+                        $this->hit($identifier);
+                    }
+
                     $this->dispatch('auth:failed', null, $identifier);
 
                     return false;
@@ -1404,7 +1405,7 @@ return new class () {
                         $cache->set($key.'.reset', time() + $decay, $decay);
                     }
 
-                    return;
+                    return $count;
                 }
 
                 $attempts = $cache->get($key);
@@ -1673,9 +1674,9 @@ return new class () {
              *                     can be read back from the cache by the filename,
              *                     database and redis drivers. With false (or a list)
              *                     a forged entry can't build objects of other classes.
-             *   gc              — filename driver only: N removes the expired files on
-             *                     about 1 write out of N, 0 (default) never removes them
-             *                     unless their key is read.
+             *   gc              — filename and database drivers: N removes the expired
+             *                     entries on about 1 write out of N, 0 (default) never
+             *                     removes them unless their key is read.
              *
              * @param  string|object             $driver  Driver name or custom driver object
              * @param  mixed                     $config  Driver-specific configuration
@@ -2074,13 +2075,15 @@ return new class () {
                             );
                         }
 
-                        return new class ($config, $allowedClasses) {
+                        return new class ($config, $allowedClasses, $gc) {
+                            private $gc;
                             private $pdo;
                             private $driver;
                             private $allowedClasses;
 
-                            public function __construct(\PDO $pdo, $allowedClasses)
+                            public function __construct(\PDO $pdo, $allowedClasses, $gc)
                             {
+                                $this->gc = $gc;
                                 $this->allowedClasses = $allowedClasses;
                                 $this->pdo = $pdo;
                                 $this->pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
@@ -2118,6 +2121,10 @@ return new class () {
 
                             public function set($key, $value, $ttl = null)
                             {
+                                if ($this->gc > 0 && 1 === mt_rand(1, $this->gc)) {
+                                    $this->pdo->prepare('DELETE FROM crystal_cache WHERE expires_at < ?')->execute([time()]);
+                                }
+
                                 $expires = ($ttl !== null && $ttl > 0) ? time() + $ttl : null;
                                 $params = [$key, $this->encode(serialize($value)), $expires];
 
@@ -3236,7 +3243,7 @@ return new class () {
              * @param string[] $resolve Entries `host:port:address` of curl: the connection goes to that address
              * @param int      $maxSize Maximum size of the body in bytes, 0 for no limit
              */
-            private function send(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, bool $useCurl, array $resolve = [], int $maxSize = 0)
+            private function send(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, bool $useCurl, array $resolve = [], int $maxSize = 0, int $followed = 0)
             {
                 $raw = [];
 
@@ -3307,8 +3314,8 @@ return new class () {
                     'content' => $body,
                     'timeout' => $timeout,
                     'ignore_errors' => true,
-                    'follow_location' => $redirects > 0,
-                    'max_redirects' => max(1, $redirects),
+                    // followed here: PHP would send the credentials to the other hosts too
+                    'follow_location' => 0,
                 ]]);
 
                 // the headers are read from the stream: `$http_response_header` is deprecated since PHP 8.5
@@ -3330,7 +3337,20 @@ return new class () {
                 $received = (array) (stream_get_meta_data($stream)['wrapper_data'] ?? []);
                 fclose($stream);
 
-                return $this->response(0, $received, (string) $content);
+                $response = $this->response(0, $received, (string) $content);
+                $step = $redirects > 0 ? $this->followRedirect($response, $url, $method, $body, $lines, false) : null;
+
+                if (is_null($step)) {
+                    return $response;
+                }
+
+                if ($followed >= $redirects) {
+                    throw new RuntimeException('Request failed: too many redirects.');
+                }
+
+                list($url, $method, $body, $lines) = $step;
+
+                return $this->send($method, $url, $lines, $body, $timeout, $redirects, false, [], $maxSize, $followed + 1);
             }
 
             /**
@@ -3420,7 +3440,10 @@ return new class () {
                 }
 
                 foreach ($addresses as $address) {
-                    if (false === filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+                    // PHP's filters don't cover the shared address space 100.64.0.0/10 (RFC 6598)
+                    $shared = 0x64400000 === (ip2long($address) & 0xFFC00000);
+
+                    if ($shared || false === filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
                         throw new RuntimeException('Request failed: the host '.$host.' is a private or reserved address.');
                     }
                 }
@@ -4510,6 +4533,24 @@ return new class () {
             }
 
             /**
+             * Whether the keys of the conditions must be column names.
+             *
+             * @var bool
+             */
+            private static $strictWhere = false;
+
+            /**
+             * Make the conditions accept only column names as keys: the other keys are SQL, turn it on when the
+             * conditions can come from the request (SQL conditions are still available with `table()->whereRaw()`).
+             *
+             * @throws InvalidArgumentException From the methods receiving conditions, for the keys it refuses
+             */
+            public static function strictWhere(bool $enabled = true)
+            {
+                static::$strictWhere = $enabled;
+            }
+
+            /**
              * Set a shared PDO connection.
              */
             public static function setPdo(PDO $pdo)
@@ -5084,7 +5125,7 @@ return new class () {
                      */
                     public function value(string $column)
                     {
-                        $rows = $this->select($column)->firstRows();
+                        $rows = (clone $this)->select($column)->firstRows();
 
                         return empty($rows) ? null : array_first($rows[0]);
                     }
@@ -5095,12 +5136,24 @@ return new class () {
                     public function pluck(string $column): array
                     {
                         // the rows are named after the column, without the table
-                        return array_column($this->select($column)->rows(), substr(strrchr('.'.$column, '.'), 1));
+                        return array_column((clone $this)->select($column)->rows(), substr(strrchr('.'.$column, '.'), 1));
                     }
 
                     public function count(): int
                     {
-                        return (int) $this->aggregate('COUNT(*)');
+                        if (!$this->groups && !$this->having) {
+                            return (int) $this->aggregate('COUNT(*)');
+                        }
+
+                        // the groups are counted, not the rows of the first one
+                        $rows = call_user_func(
+                            $this->run,
+                            'SELECT COUNT(*) AS aggregate FROM ('.$this->sql('COUNT(*) AS size', false).') AS crystal_groups',
+                            array_merge($this->params, $this->havingParams),
+                            true
+                        );
+
+                        return (int) $rows[0]['aggregate'];
                     }
 
                     /**
@@ -5359,6 +5412,11 @@ return new class () {
 
                     private function fetch(string $columns, bool $ordered = true): array
                     {
+                        return call_user_func($this->run, $this->sql($columns, $ordered), array_merge($this->params, $this->havingParams), true);
+                    }
+
+                    private function sql(string $columns, bool $ordered): string
+                    {
                         if (!is_null($this->offset) && is_null($this->limit)) {
                             throw new LogicException('An offset needs a limit.');
                         }
@@ -5381,7 +5439,7 @@ return new class () {
                             $sql .= ' LIMIT '.$this->limit.(is_null($this->offset) ? '' : ' OFFSET '.$this->offset);
                         }
 
-                        return call_user_func($this->run, $sql, array_merge($this->params, $this->havingParams), true);
+                        return $sql;
                     }
 
                     private function addJoin(string $type, string $table, string $first, string $operator, string $second)
@@ -5604,6 +5662,10 @@ return new class () {
                         // columns use the placeholders of the SQL conditions
                         foreach ($value as $k => $v) {
                             if (!preg_match('/^[a-zA-Z0-9\_]+$/', $k)) {
+                                if (static::$strictWhere) {
+                                    throw new InvalidArgumentException('The keys of the conditions must be column names.');
+                                }
+
                                 $positional = $positional || is_scalar($v) || (is_array($v) && !empty($v) && array_is_list($v));
                                 $named = $named || (is_array($v) && !array_is_list($v));
                             }
@@ -9090,8 +9152,15 @@ return new class () {
 
                     $reserved = $database->read($this->options['table'], $job['id']);
 
-                    // another worker took it first
-                    return !is_null($reserved) && $reserved['reservation'] === $token ? $reserved : null;
+                    if (!is_null($reserved) && $reserved['reservation'] === $token) {
+                        return $reserved;
+                    }
+
+                    // another worker took it first, the next one is tried. Inside a transaction the same
+                    // job can be read again (MySQL repeatable read), so it stops
+                    if ($database->inTransaction()) {
+                        return null;
+                    }
                 }
             }
 
@@ -10823,6 +10892,13 @@ return new class () {
             private $firstMatch = false;
 
             /**
+             * Whether the routes of GET requests answer HEAD requests too.
+             *
+             * @var bool
+             */
+            private $matchHead = false;
+
+            /**
              * @param array    $deps Dynamic set of dependencies.
              * @param callable $mf   The framework instance.
              */
@@ -10844,6 +10920,19 @@ return new class () {
             public function isFirstMatch(): bool
             {
                 return $this->firstMatch;
+            }
+
+            /**
+             * Answer HEAD requests with the routes of GET requests, PHP doesn't send the body.
+             */
+            public function matchHead(bool $enabled = true)
+            {
+                $this->matchHead = $enabled;
+            }
+
+            public function isMatchingHead(): bool
+            {
+                return $this->matchHead;
             }
 
             /**
@@ -13921,7 +14010,7 @@ return new class () {
          *
          * @return void
          */
-        $deploy = function ($regex, $cb, $method = 'GET', $priority = 0) use (&$deploy, &$matches, &$routing, $base, $dispatch, $finalize, $emit) {
+        $deploy = function ($regex, $cb, $method = 'GET', $priority = 0) use (&$deploy, &$deps, &$matches, &$routing, $base, $dispatch, $finalize, $emit) {
             // Checking well formed call
             assert(is_string($regex));
             assert(is_callable($cb));
@@ -13948,7 +14037,14 @@ return new class () {
             }
 
             if (preg_match('#^'.$base.$regex.'$#', parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), $submatches)) {
-                if (!preg_match('#'.$method.'#', $_SERVER['REQUEST_METHOD'])) {
+                $router = $deps['router'] ?? null;
+                $requested = $_SERVER['REQUEST_METHOD'];
+
+                if ('HEAD' === $requested && is_object($router) && method_exists($router, 'isMatchingHead') && $router->isMatchingHead() && preg_match('#'.$method.'#', 'GET')) {
+                    $requested = 'GET';
+                }
+
+                if (!preg_match('#'.$method.'#', $requested)) {
                     // used for the 405 response
                     $routing['methods'][] = $method;
 

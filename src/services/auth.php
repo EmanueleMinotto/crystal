@@ -71,13 +71,6 @@ $deps['auth'] = new class ($deps) {
     private $gates = [];
 
     /**
-     * Hash verified when the user doesn't exist, to keep the same response time.
-     *
-     * @var string|null
-     */
-    private $dummyHash;
-
-    /**
      * Callback loading a user by its bearer token.
      *
      * @var callable|null
@@ -594,21 +587,29 @@ $deps['auth'] = new class ($deps) {
             return false;
         }
 
+        // counted before verifying: parallel requests can't all pass the check above
+        $counted = !is_null($this->throttle) && $this->atomicCount();
+
+        if ($counted && $this->hit($identifier) > $this->throttle['max']) {
+            $this->dispatch('auth:lockout', null, $identifier);
+
+            return false;
+        }
+
         $user = call_user_func($this->findByIdentifier, $identifier);
         $hash = is_null($user) ? null : $this->field($user, 'password');
 
         if (!is_string($hash)) {
-            // the hash is verified anyway, the response time doesn't reveal if the user exists
-            if (is_null($this->dummyHash)) {
-                $this->dummyHash = $this->hash('');
-            }
-
-            $hash = $this->dummyHash;
+            // hashing costs like verifying, the response time doesn't reveal if the user exists
+            $this->hash($password);
             $user = null;
         }
 
-        if (!$this->verify($password, $hash) || is_null($user)) {
-            $this->hit($identifier);
+        if (is_null($user) || !$this->verify($password, $hash)) {
+            if (!$counted) {
+                $this->hit($identifier);
+            }
+
             $this->dispatch('auth:failed', null, $identifier);
 
             return false;
@@ -1014,7 +1015,7 @@ $deps['auth'] = new class ($deps) {
                 $cache->set($key.'.reset', time() + $decay, $decay);
             }
 
-            return;
+            return $count;
         }
 
         $attempts = $cache->get($key);

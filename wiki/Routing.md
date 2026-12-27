@@ -217,6 +217,14 @@ $mf->get('/users/{id}', function ($id) {
 // GET /users/new → New user form (without firstMatch(): New user formUser new)
 ```
 
+### HEAD requests
+
+A route of `GET` requests doesn't answer `HEAD` requests (used by many monitors), `matchHead()` makes it do so, PHP doesn't send the body:
+
+```php
+$mf('router')->matchHead();
+```
+
 ### Priorities
 
 The priority (third argument of the shortcuts, fourth of `$mf()`) changes the order: `0` (default) runs first, then `1`, `2`, and so on.

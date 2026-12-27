@@ -65,7 +65,7 @@ $database->select('posts', '*', [], 'id DESC', 10);               // LIMIT 10
 $database->select('posts', '*', [], 'id DESC', '10 OFFSET 20');   // LIMIT 10 OFFSET 20
 ```
 
-`$fields`, `$order` and `$limit` are SQL: never pass them request values as they are. `$database::strictSelect()` makes `select()` throw `InvalidArgumentException` for anything that isn't column names (`*` included), `ORDER BY` terms (`title DESC, id`) or a number (`10`, `10 OFFSET 20`), so a request can choose among them safely, `strictSelect(false)` turns it off. The values of `$where` are always parameters.
+`$fields`, `$order` and `$limit` are SQL: never pass them request values as they are. `$database::strictSelect()` makes `select()` throw `InvalidArgumentException` for anything that isn't column names (`*` included), `ORDER BY` terms (`title DESC, id`) or a number (`10`, `10 OFFSET 20`), so a request can choose among them safely, `strictSelect(false)` turns it off. The values of `$where` are parameters, but its keys that aren't column names are SQL: don't pass an array received from the request as `$where` (use `['id' => $value]`), or turn on `$database::strictWhere()`, which makes every method receiving conditions throw `InvalidArgumentException` for such keys (SQL conditions are still available with `table()->whereRaw()`).
 
 On PHP 8, named arguments skip the defaults:
 

@@ -9,6 +9,19 @@ if ('/redirect' === $path) {
     return;
 }
 
+if ('/elsewhere' === $path) {
+    // the same server with another host name
+    header('Location: http://localhost:'.$_SERVER['SERVER_PORT'].'/echo', true, 302);
+
+    return;
+}
+
+if ('/loop' === $path) {
+    header('Location: /loop', true, 302);
+
+    return;
+}
+
 if ('/status' === $path) {
     http_response_code((int) $_GET['code']);
     echo 'status';

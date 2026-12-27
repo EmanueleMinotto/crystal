@@ -17,7 +17,7 @@ $mf(function () use ($mf) {
     $client = $mf('client');
 
     // nothing is sent: the hosts are refused before the connection
-    foreach (['http://127.0.0.1:1/', 'http://10.1.2.3/', 'http://192.168.0.1/', 'http://169.254.169.254/latest/meta-data', 'http://[::1]/', 'http://localhost:1/'] as $url) {
+    foreach (['http://127.0.0.1:1/', 'http://10.1.2.3/', 'http://192.168.0.1/', 'http://169.254.169.254/latest/meta-data', 'http://[::1]/', 'http://localhost:1/', 'http://100.100.100.200/'] as $url) {
         try {
             $client->get($url, ['public_only' => true]);
             echo "sent: $url\n";
@@ -62,6 +62,7 @@ Request failed: the host 192.168.0.1 is a private or reserved address.
 Request failed: the host 169.254.169.254 is a private or reserved address.
 Request failed: the host ::1 is a private or reserved address.
 Request failed: the host localhost is a private or reserved address.
+Request failed: the host 100.100.100.200 is a private or reserved address.
 failed: request
 93.184.216.34
 2606:4700:4700::1111

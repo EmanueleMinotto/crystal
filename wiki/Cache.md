@@ -106,7 +106,7 @@ $cache = $mf('cache');
 $cache::setDriver('filename', '/path/to/cache/dir');
 ```
 
-Expired files are removed when read. Keys never read again pile up: the `gc` option makes 1 write out of N scan the directory (`0`, the default, never does).
+Expired files are removed when read. Keys never read again pile up: the `gc` option makes 1 write out of N scan the directory (`0`, the default, never does). The `database` driver accepts it too, deleting the expired rows.
 
 ```php
 $cache::setDriver('filename', '/path/to/cache/dir', ['gc' => 100]);

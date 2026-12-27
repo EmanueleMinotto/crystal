@@ -46,6 +46,24 @@ $deps['database'] = new class ($deps) {
     }
 
     /**
+     * Whether the keys of the conditions must be column names.
+     *
+     * @var bool
+     */
+    private static $strictWhere = false;
+
+    /**
+     * Make the conditions accept only column names as keys: the other keys are SQL, turn it on when the
+     * conditions can come from the request (SQL conditions are still available with `table()->whereRaw()`).
+     *
+     * @throws InvalidArgumentException From the methods receiving conditions, for the keys it refuses
+     */
+    public static function strictWhere(bool $enabled = true)
+    {
+        static::$strictWhere = $enabled;
+    }
+
+    /**
      * Set a shared PDO connection.
      */
     public static function setPdo(PDO $pdo)
@@ -620,7 +638,7 @@ $deps['database'] = new class ($deps) {
              */
             public function value(string $column)
             {
-                $rows = $this->select($column)->firstRows();
+                $rows = (clone $this)->select($column)->firstRows();
 
                 return empty($rows) ? null : array_first($rows[0]);
             }
@@ -631,12 +649,24 @@ $deps['database'] = new class ($deps) {
             public function pluck(string $column): array
             {
                 // the rows are named after the column, without the table
-                return array_column($this->select($column)->rows(), substr(strrchr('.'.$column, '.'), 1));
+                return array_column((clone $this)->select($column)->rows(), substr(strrchr('.'.$column, '.'), 1));
             }
 
             public function count(): int
             {
-                return (int) $this->aggregate('COUNT(*)');
+                if (!$this->groups && !$this->having) {
+                    return (int) $this->aggregate('COUNT(*)');
+                }
+
+                // the groups are counted, not the rows of the first one
+                $rows = call_user_func(
+                    $this->run,
+                    'SELECT COUNT(*) AS aggregate FROM ('.$this->sql('COUNT(*) AS size', false).') AS crystal_groups',
+                    array_merge($this->params, $this->havingParams),
+                    true
+                );
+
+                return (int) $rows[0]['aggregate'];
             }
 
             /**
@@ -895,6 +925,11 @@ $deps['database'] = new class ($deps) {
 
             private function fetch(string $columns, bool $ordered = true): array
             {
+                return call_user_func($this->run, $this->sql($columns, $ordered), array_merge($this->params, $this->havingParams), true);
+            }
+
+            private function sql(string $columns, bool $ordered): string
+            {
                 if (!is_null($this->offset) && is_null($this->limit)) {
                     throw new LogicException('An offset needs a limit.');
                 }
@@ -917,7 +952,7 @@ $deps['database'] = new class ($deps) {
                     $sql .= ' LIMIT '.$this->limit.(is_null($this->offset) ? '' : ' OFFSET '.$this->offset);
                 }
 
-                return call_user_func($this->run, $sql, array_merge($this->params, $this->havingParams), true);
+                return $sql;
             }
 
             private function addJoin(string $type, string $table, string $first, string $operator, string $second)
@@ -1140,6 +1175,10 @@ $deps['database'] = new class ($deps) {
                 // columns use the placeholders of the SQL conditions
                 foreach ($value as $k => $v) {
                     if (!preg_match('/^[a-zA-Z0-9\_]+$/', $k)) {
+                        if (static::$strictWhere) {
+                            throw new InvalidArgumentException('The keys of the conditions must be column names.');
+                        }
+
                         $positional = $positional || is_scalar($v) || (is_array($v) && !empty($v) && array_is_list($v));
                         $named = $named || (is_array($v) && !array_is_list($v));
                     }

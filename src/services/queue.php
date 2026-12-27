@@ -327,8 +327,15 @@ $deps['queue'] = new class ($deps) {
 
             $reserved = $database->read($this->options['table'], $job['id']);
 
-            // another worker took it first
-            return !is_null($reserved) && $reserved['reservation'] === $token ? $reserved : null;
+            if (!is_null($reserved) && $reserved['reservation'] === $token) {
+                return $reserved;
+            }
+
+            // another worker took it first, the next one is tried. Inside a transaction the same
+            // job can be read again (MySQL repeatable read), so it stops
+            if ($database->inTransaction()) {
+                return null;
+            }
         }
     }
 
