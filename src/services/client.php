@@ -157,7 +157,7 @@ $deps['client'] = new class () {
      * @param string[] $resolve Entries `host:port:address` of curl: the connection goes to that address
      * @param int      $maxSize Maximum size of the body in bytes, 0 for no limit
      */
-    private function send(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, bool $useCurl, array $resolve = [], int $maxSize = 0)
+    private function send(string $method, string $url, array $lines, string $body, int $timeout, int $redirects, bool $useCurl, array $resolve = [], int $maxSize = 0, int $followed = 0)
     {
         $raw = [];
 
@@ -228,8 +228,8 @@ $deps['client'] = new class () {
             'content' => $body,
             'timeout' => $timeout,
             'ignore_errors' => true,
-            'follow_location' => $redirects > 0,
-            'max_redirects' => max(1, $redirects),
+            // followed here: PHP would send the credentials to the other hosts too
+            'follow_location' => 0,
         ]]);
 
         // the headers are read from the stream: `$http_response_header` is deprecated since PHP 8.5
@@ -251,7 +251,20 @@ $deps['client'] = new class () {
         $received = (array) (stream_get_meta_data($stream)['wrapper_data'] ?? []);
         fclose($stream);
 
-        return $this->response(0, $received, (string) $content);
+        $response = $this->response(0, $received, (string) $content);
+        $step = $redirects > 0 ? $this->followRedirect($response, $url, $method, $body, $lines, false) : null;
+
+        if (is_null($step)) {
+            return $response;
+        }
+
+        if ($followed >= $redirects) {
+            throw new RuntimeException('Request failed: too many redirects.');
+        }
+
+        list($url, $method, $body, $lines) = $step;
+
+        return $this->send($method, $url, $lines, $body, $timeout, $redirects, false, [], $maxSize, $followed + 1);
     }
 
     /**
@@ -341,7 +354,10 @@ $deps['client'] = new class () {
         }
 
         foreach ($addresses as $address) {
-            if (false === filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+            // PHP's filters don't cover the shared address space 100.64.0.0/10 (RFC 6598)
+            $shared = 0x64400000 === (ip2long($address) & 0xFFC00000);
+
+            if ($shared || false === filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
                 throw new RuntimeException('Request failed: the host '.$host.' is a private or reserved address.');
             }
         }

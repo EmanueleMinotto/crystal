@@ -63,6 +63,15 @@ $mf(function () use ($mf) {
         echo $client->get($base.'/redirect', $o())->json()['uri'], "\n";
         echo $client->get($base.'/redirect', $o(['redirects' => 0]))->status(), "\n";
 
+        // the credentials aren't sent to another host, endless redirects fail
+        var_export($client->get($base.'/elsewhere', $o(['bearer' => 'tok']))->json()['authorization']);
+
+        try {
+            $client->get($base.'/loop', $o(['redirects' => 2]));
+        } catch (RuntimeException $e) {
+            echo ' ', get_class($e), "\n";
+        }
+
         // retries
         echo $client->get($base.'/flaky?id='.var_export($curl, true), $o())->status(), ' ';
         echo $client->get($base.'/flaky?id='.var_export($curl, true), $o(['retries' => 2, 'retry_delay' => 1]))->status(), "\n";
@@ -115,6 +124,7 @@ raw DELETE
 404 false status
 /echo?redirected=1
 302
+NULL RuntimeException
 503 200
 5000 Request failed: the response is larger than 4999 bytes.
 RuntimeException
@@ -126,6 +136,7 @@ raw DELETE
 404 false status
 /echo?redirected=1
 302
+NULL RuntimeException
 503 200
 5000 Request failed: the response is larger than 4999 bytes.
 RuntimeException

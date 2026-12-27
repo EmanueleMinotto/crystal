@@ -67,9 +67,9 @@ $deps['cache'] = new class ($deps) {
      *                     can be read back from the cache by the filename,
      *                     database and redis drivers. With false (or a list)
      *                     a forged entry can't build objects of other classes.
-     *   gc              — filename driver only: N removes the expired files on
-     *                     about 1 write out of N, 0 (default) never removes them
-     *                     unless their key is read.
+     *   gc              — filename and database drivers: N removes the expired
+     *                     entries on about 1 write out of N, 0 (default) never
+     *                     removes them unless their key is read.
      *
      * @param  string|object             $driver  Driver name or custom driver object
      * @param  mixed                     $config  Driver-specific configuration
@@ -468,13 +468,15 @@ $deps['cache'] = new class ($deps) {
                     );
                 }
 
-                return new class ($config, $allowedClasses) {
+                return new class ($config, $allowedClasses, $gc) {
+                    private $gc;
                     private $pdo;
                     private $driver;
                     private $allowedClasses;
 
-                    public function __construct(\PDO $pdo, $allowedClasses)
+                    public function __construct(\PDO $pdo, $allowedClasses, $gc)
                     {
+                        $this->gc = $gc;
                         $this->allowedClasses = $allowedClasses;
                         $this->pdo = $pdo;
                         $this->pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
@@ -512,6 +514,10 @@ $deps['cache'] = new class ($deps) {
 
                     public function set($key, $value, $ttl = null)
                     {
+                        if ($this->gc > 0 && 1 === mt_rand(1, $this->gc)) {
+                            $this->pdo->prepare('DELETE FROM crystal_cache WHERE expires_at < ?')->execute([time()]);
+                        }
+
                         $expires = ($ttl !== null && $ttl > 0) ? time() + $ttl : null;
                         $params = [$key, $this->encode(serialize($value)), $expires];
 
