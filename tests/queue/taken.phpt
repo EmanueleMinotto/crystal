@@ -17,9 +17,9 @@ $mf(function () use ($mf) {
     $queue->push('job', ['n' => 2]);
 
     // another worker takes the job just after it's selected
-    $mf('database', new class ($database) {
+    $mf('database', $proxy = new class ($database) {
         private $database;
-        private $taken = false;
+        public $taken = false;
 
         public function __construct($database)
         {
@@ -45,9 +45,18 @@ $mf(function () use ($mf) {
     });
 
     var_dump($queue->work());
+
+    // inside a transaction the same job could be read again, the worker stops
+    $queue->push('job', ['n' => 3]);
+    $queue->push('job', ['n' => 4]);
+    $proxy->taken = false;
+    $database->beginTransaction();
+    var_dump($queue->work());
+    $database->rollBack();
 });
 
 ?>
 --EXPECTF--
 %d
 int(1)
+int(0)
