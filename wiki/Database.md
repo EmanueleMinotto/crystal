@@ -117,7 +117,7 @@ $adults = $database->table('users')
 | `select($columns)` / `orderBy($column, $direction)` / `limit($n)` / `offset($n)` | the offset needs a limit |
 | `get()` / `first()` | the rows, the first row (`null` if none) |
 | `value($column)` / `pluck($column)` | a value of the first row, a list of values |
-| `count()` / `exists()` | number of rows, whether there are some |
+| `count()` / `exists()` | number of rows (of groups with `groupBy()`), whether there are some |
 | `update($values)` / `delete()` | change or remove the rows, returning how many |
 | `join($table, $first, $operator, $second)` / `leftJoin(...)` | join a table, see [Joins and groups](#joins-and-groups) |
 | `groupBy($columns)` / `having($column, $operator, $value)` / `havingRaw($sql, $params)` | group the rows and filter the groups |
@@ -166,7 +166,7 @@ $database->table('posts')->sum('views');              // 45
 $database->table('posts')->where('user_id', 1)->avg('views');
 ```
 
-`having()` takes a column name; use `havingRaw()` for aggregates. `update()` and `delete()` with a join throw `LogicException`.
+`having()` takes a column name; use `havingRaw()` for aggregates. With `groupBy()`, `count()` is the number of groups, while `sum()`, `avg()`, `min()` and `max()` return the value of the first group only: select the aggregates of every group with `query()`. `update()` and `delete()` with a join throw `LogicException`.
 
 ### Big tables
 

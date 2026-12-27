@@ -303,7 +303,8 @@ $mf->put('/api/posts/{id:[0-9]+}', function (int $id, $request, $database, $resp
         $errors->abort(412, 'The post was changed by someone else');
     }
 
-    $database->update('posts', $id, $request->input() + ['version' => $post['version'] + 1]);
+    $changes = $request->validate(['title' => ['required', 'string']]);
+    $database->update('posts', $changes + ['version' => $post['version'] + 1], $id);
 
     return $response->json($database->read('posts', $id));
 });

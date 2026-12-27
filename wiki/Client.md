@@ -59,5 +59,6 @@ Unknown options, invalid headers and URLs that aren't absolute `http` or `https`
 
 -   the certificates of HTTPS servers are verified
 -   only `http` and `https` are allowed, also in redirects
+-   with PHP streams redirects are followed one by one, and `Authorization`, `Proxy-Authorization` and `Cookie` aren't sent to another host; with `curl` it depends on the version of libcurl (`public_only` removes them with any version)
 -   don't build the URL from user input without checking it, or visitors can make your server request anything, like your internal network (SSRF). With `'public_only' => true` a host resolving to a private or reserved address (`127.0.0.1`, `10.0.0.0/8`, `192.168.0.0/16`, `169.254.169.254` of the clouds, `100.64.0.0/10`, `::1`, ...) throws `RuntimeException`. The check is repeated at every redirect, redirects are followed one by one, `Authorization`, `Proxy-Authorization` and `Cookie` aren't sent to another host and the connection goes to the address that was checked, so the name can't change it meanwhile. Names are resolved to IPv4 addresses (IPv6 addresses written in the URL are accepted), a name with only IPv6 addresses is refused. It needs the `curl` extension
 -   retries repeat the whole request, use them with idempotent requests (GET, PUT, DELETE)

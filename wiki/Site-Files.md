@@ -30,7 +30,7 @@ The status is the worst of the checks, and a failure answers `503`, so load bala
 ```php
 $mf->get('/health', $mf('site')->health([
     'database' => function () use ($mf) {
-        return (bool) $mf('database')::pdo()->query('SELECT 1');
+        return (bool) $mf('database')->query('SELECT 1');
     },
     'storage' => function () {
         return is_writable(__DIR__.'/storage') ? 'pass' : 'fail';

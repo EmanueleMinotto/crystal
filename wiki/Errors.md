@@ -63,6 +63,7 @@ $mf->post('/contact', $send);
 // PUT /contact  → 405 Method Not Allowed, Allow: GET, POST
 ```
 
+`HEAD` requests to a `GET` route are a 405 too, unless `$mf('router')->matchHead()` is called (see [[Routing]]).
 With [[CORS]] enabled, `OPTIONS` requests get a 204 with `Allow`. Routes with a priority are matched before deciding.
 
 ## Custom error pages

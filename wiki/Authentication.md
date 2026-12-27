@@ -218,7 +218,7 @@ $mf->post('/login', function ($request, $auth) {
 ```
 
 While locked, even valid credentials are refused; a successful login resets the count.
-Failed attempts are counted like the hits of the [[Rate Limiting]]: without losses on the APCu, array, filesystem, Memcached and Redis [[Cache]] drivers, without locks (so approximately, when many requests arrive at once) on the database and chain drivers and custom ones.
+Failed attempts are counted like the hits of the [[Rate Limiting]]: without losses on the APCu, array, filesystem, Memcached and Redis [[Cache]] drivers, without locks (so approximately, when many requests arrive at once) on the database and chain drivers and custom ones. With the first ones an attempt is counted before the password is verified, so parallel requests over the limit are refused too, even with valid credentials.
 For other requests, like an API, see [[Rate Limiting]].
 
 ## Remember me
@@ -290,7 +290,7 @@ $uri = $auth->totpUri($secret, $user['email'], 'My App'); // otpauth://totp/My%2
 
 // 2. the user types the code of the app to confirm that it works
 if ($auth->verifyTotp($secret, $request->input('code', ''))) {
-    $database->update('users', $user['id'], ['totp_secret' => $secret]);
+    $database->update('users', ['totp_secret' => $secret], $user['id']);
 }
 ```
 
@@ -310,11 +310,11 @@ $mf->post('/login/code', function ($request, $response, $auth, $session, $databa
     }
 
     // the same code can't be used twice
-    $database->update('users', $user['id'], ['totp_step' => $step]);
+    $database->update('users', ['totp_step' => $step], $user['id']);
     $session->remove('pending_user');
     $auth->login($user);
 
-    return $response->redirect($auth->intended());
+    return $auth->intended();
 });
 ```
 
