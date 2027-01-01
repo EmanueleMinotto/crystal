@@ -7,7 +7,7 @@ $file = __DIR__.'/../vendor/phpunit/phpunit/src/Runner/Phpt/templates/phpt.tpl';
 $template = file_get_contents($file);
 
 $start = "register_shutdown_function(\n    function() use (\$__phpunit_coverage) {";
-$end = "        file_put_contents('{coverageFile}', serialize(\$output));\n    }\n);";
+$end = "        file_put_contents({coverageFile}, serialize(\$output));\n    }\n);";
 
 if (1 !== substr_count($template, $start) || 1 !== substr_count($template, $end)) {
     fwrite(STDERR, "The PHPT template of PHPUnit changed, update .github/patch-phpunit-coverage.php\n");
@@ -22,6 +22,6 @@ $defer = "\$__defer = function (\$level, \$stop) use (&\$__defer) {\n"
     ."\$__defer(5, function () use (\$__phpunit_coverage) {";
 
 $template = str_replace($start, $defer, $template);
-$template = str_replace($end, "        file_put_contents('{coverageFile}', serialize(\$output));\n});", $template);
+$template = str_replace($end, "        file_put_contents({coverageFile}, serialize(\$output));\n});", $template);
 
 file_put_contents($file, $template);
