@@ -140,7 +140,7 @@ jobs:
                   CRYSTAL_REDIS_HOST: 127.0.0.1
                   CRYSTAL_MEMCACHED_HOST: 127.0.0.1
 
-            - uses: codecov/codecov-action@v5
+            - uses: codecov/codecov-action@v7
               with:
                   token: ${{ secrets.CODECOV_TOKEN }}
                   files: coverage.xml
